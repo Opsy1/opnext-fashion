@@ -1,0 +1,41 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React from 'react';
+import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { AuthProvider } from './contexts/AuthContext';
+import { CartProvider } from './contexts/CartContext';
+import { Navbar } from './components/Navbar';
+import { Footer } from './components/Footer';
+import { CartDrawer } from './components/CartDrawer';
+import { Home } from './pages/Home';
+import { Shop } from './pages/Shop';
+import { Admin } from './pages/Admin';
+import { Toaster } from './components/ui/sonner';
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <CartProvider>
+        <Router>
+          <div className="min-h-screen w-full bg-[#FAFAFA] flex flex-col font-sans text-foreground">
+            <Navbar />
+            <main className="flex-1 flex flex-col w-full">
+              <Routes>
+                <Route path="/" element={<Home />} />
+                <Route path="/shop" element={<Shop />} />
+                <Route path="/admin" element={<Admin />} />
+              </Routes>
+            </main>
+            <Footer />
+            <CartDrawer />
+          </div>
+          <Toaster position="bottom-right" />
+        </Router>
+      </CartProvider>
+    </AuthProvider>
+  );
+}
+
