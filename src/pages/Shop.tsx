@@ -1,23 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, query, orderBy, limit, startAfter, QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Product } from '../types';
 import { ProductCard } from '../components/ProductCard';
 import { Input } from '../components/ui/input';
 import { Button } from '../components/ui/button';
-import { Search, Loader2 } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { toast } from 'sonner';
 
 export const Shop = () => {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('All');
-  const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot<DocumentData, DocumentData> | null>(null);
-  const [hasMore, setHasMore] = useState(true);
+  const [currentPage, setCurrentPage] = useState(1);
 
-  const PRODUCTS_PER_PAGE = 8;
+  const PRODUCTS_PER_PAGE = 12;
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -25,8 +23,7 @@ export const Shop = () => {
       try {
         const q = query(
           collection(db, 'products'), 
-          orderBy('createdAt', 'desc'),
-          limit(PRODUCTS_PER_PAGE)
+          orderBy('createdAt', 'desc')
         );
         const querySnapshot = await getDocs(q);
         const productsData = querySnapshot.docs.map(doc => ({
@@ -34,13 +31,6 @@ export const Shop = () => {
           ...doc.data()
         })) as Product[];
         setProducts(productsData);
-        
-        if (querySnapshot.docs.length > 0) {
-          setLastDoc(querySnapshot.docs[querySnapshot.docs.length - 1]);
-        }
-        if (querySnapshot.docs.length < PRODUCTS_PER_PAGE) {
-          setHasMore(false);
-        }
       } catch (error: any) {
         console.error("Error fetching products:", error);
         if (error?.code === 'permission-denied' || (error instanceof Error && error.message.includes('Missing or insufficient permissions'))) {
@@ -115,37 +105,10 @@ export const Shop = () => {
     fetchProducts();
   }, []);
 
-  const loadMoreProducts = async () => {
-    if (!lastDoc || !hasMore) return;
-    setLoadingMore(true);
-    try {
-      const q = query(
-        collection(db, 'products'), 
-        orderBy('createdAt', 'desc'),
-        startAfter(lastDoc),
-        limit(PRODUCTS_PER_PAGE)
-      );
-      const querySnapshot = await getDocs(q);
-      const newProducts = querySnapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      })) as Product[];
-      
-      setProducts(prev => [...prev, ...newProducts]);
-      
-      if (querySnapshot.docs.length > 0) {
-        setLastDoc(querySnapshot.docs[querySnapshot.docs.length - 1]);
-      }
-      if (querySnapshot.docs.length < PRODUCTS_PER_PAGE) {
-        setHasMore(false);
-      }
-    } catch(error) {
-      console.error("Error fetching more products:", error);
-      toast.error("Failed to load more products");
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  // Reset page when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, activeCategory]);
 
   const categories = ['All', ...Array.from(new Set(products.map(p => p.category)))];
 
@@ -155,6 +118,12 @@ export const Shop = () => {
     const matchesCategory = activeCategory === 'All' || product.category === activeCategory;
     return matchesSearch && matchesCategory;
   });
+
+  const totalPages = Math.ceil(filteredProducts.length / PRODUCTS_PER_PAGE);
+  const paginatedProducts = filteredProducts.slice(
+    (currentPage - 1) * PRODUCTS_PER_PAGE, 
+    currentPage * PRODUCTS_PER_PAGE
+  );
 
   return (
     <div className="flex-1 bg-white min-h-screen pt-8 pb-24">
@@ -217,28 +186,61 @@ export const Shop = () => {
         ) : (
           <div className="space-y-12">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-8 gap-y-12">
-              {filteredProducts.map(product => (
+              {paginatedProducts.map(product => (
                 <ProductCard key={product.id} product={product} />
               ))}
             </div>
             
-            {hasMore && filteredProducts.length > 0 && searchQuery === '' && activeCategory === 'All' && (
-              <div className="flex justify-center pt-8 border-t border-gray-100">
+            {/* Pagination Controls */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between pt-10 border-t border-gray-100 mt-10">
                 <Button 
-                  onClick={loadMoreProducts} 
-                  disabled={loadingMore}
-                  size="lg"
+                  onClick={() => {
+                    setCurrentPage(prev => Math.max(prev - 1, 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }} 
+                  disabled={currentPage === 1}
                   variant="outline"
-                  className="rounded-full px-8 py-6 text-base shadow-sm hover:bg-gray-50 bg-white"
+                  className="rounded-full px-5 py-5 text-sm shadow-sm hover:bg-gray-50 border-gray-200"
                 >
-                  {loadingMore ? (
-                    <>
-                      <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                      Loading more...
-                    </>
-                  ) : (
-                    "Load More Products"
-                  )}
+                  <ChevronLeft className="mr-1.5 h-4 w-4" />
+                  Previous
+                </Button>
+                
+                <div className="hidden sm:flex items-center gap-2">
+                  {Array.from({ length: totalPages }).map((_, i) => (
+                    <button
+                      key={i + 1}
+                      onClick={() => {
+                        setCurrentPage(i + 1);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className={`h-10 w-10 rounded-full flex items-center justify-center text-sm font-medium transition-colors ${
+                        currentPage === i + 1 
+                          ? 'bg-black text-white' 
+                          : 'bg-white text-gray-600 hover:bg-gray-100'
+                      }`}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                </div>
+                
+                <div className="sm:hidden text-sm font-medium text-gray-600">
+                  Page {currentPage} of {totalPages}
+                </div>
+
+                <Button 
+                  onClick={() => {
+                    setCurrentPage(prev => Math.min(prev + 1, totalPages));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }} 
+                  disabled={currentPage === totalPages}
+                  variant="outline"
+                  className="rounded-full px-5 py-5 text-sm shadow-sm hover:bg-gray-50 border-gray-200"
+                >
+                  Next
+                  <ChevronRight className="ml-1.5 h-4 w-4" />
                 </Button>
               </div>
             )}

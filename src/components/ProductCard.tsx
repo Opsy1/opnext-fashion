@@ -72,15 +72,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             </div>
         </DialogTrigger>
 
-        <DialogContent className="sm:max-w-[800px] w-[95vw] p-0 overflow-hidden rounded-3xl border-none shadow-2xl max-h-[90vh]">
-          <div className="flex flex-col md:flex-row h-full max-h-[90vh]">
-            <div className="w-full md:w-1/2 h-[35vh] md:h-auto relative bg-gray-50 flex items-center justify-center shrink-0 group/gallery overflow-hidden">
+        <DialogContent className="sm:max-w-[900px] w-[95vw] p-0 overflow-hidden rounded-3xl border-none shadow-2xl max-h-[90vh]">
+          <div className="flex flex-col md:flex-row h-full max-h-[90vh] md:min-h-[550px]">
+            <div className="w-full md:w-[55%] h-[50vh] md:min-h-[550px] relative bg-gray-50 flex items-center justify-center shrink-0 group/gallery overflow-hidden">
               <div 
                 className="flex w-full h-full transition-transform duration-500 ease-in-out md:absolute md:inset-0"
                 style={{ transform: `translateX(-${currentImageIndex * 100}%)` }}
               >
                 {productImages.map((src, index) => (
-                  <div key={index} className="w-full h-full flex-shrink-0 relative flex items-center justify-center">
+                  <div key={index} className="w-full h-full flex-shrink-0 relative flex items-center justify-center p-4">
                     <img 
                       src={src} 
                       alt={`${product.name} - view ${index + 1}`} 
@@ -96,13 +96,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 <>
                   <button 
                     onClick={prevImage}
-                    className="absolute left-2 md:left-4 top-1/2 -translate-y-1/2 z-20 bg-white/80 hover:bg-white p-1.5 md:p-2 rounded-full shadow-md backdrop-blur-sm transition-all duration-300"
+                    className="absolute left-2 md:left-4 top-1/2 -translate-y-1/2 z-20 bg-white/80 hover:bg-white p-1.5 md:p-3 rounded-full shadow-md backdrop-blur-sm transition-all duration-300"
                   >
                     <ChevronLeft className="w-4 h-4 md:w-5 md:h-5 text-gray-800" />
                   </button>
                   <button 
                     onClick={nextImage}
-                    className="absolute right-2 md:right-4 top-1/2 -translate-y-1/2 z-20 bg-white/80 hover:bg-white p-1.5 md:p-2 rounded-full shadow-md backdrop-blur-sm transition-all duration-300"
+                    className="absolute right-2 md:right-4 top-1/2 -translate-y-1/2 z-20 bg-white/80 hover:bg-white p-1.5 md:p-3 rounded-full shadow-md backdrop-blur-sm transition-all duration-300"
                   >
                     <ChevronRight className="w-4 h-4 md:w-5 md:h-5 text-gray-800" />
                   </button>
@@ -114,7 +114,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                         key={index}
                         onClick={() => setCurrentImageIndex(index)}
                         className={`h-1.5 md:h-2 rounded-full transition-all duration-300 shadow-sm ${
-                          index === currentImageIndex ? 'w-4 md:w-5 bg-white' : 'w-1.5 md:w-2 bg-white/60 hover:bg-white/90'
+                          index === currentImageIndex ? 'w-4 md:w-6 bg-white' : 'w-1.5 md:w-2 bg-white/60 hover:bg-white/90'
                         }`}
                       />
                     ))}
@@ -123,7 +123,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               )}
             </div>
             
-            <div className="w-full md:w-1/2 p-5 md:p-10 flex flex-col overflow-y-auto bg-white flex-1">
+            <div className="w-full md:w-[45%] p-6 md:p-10 flex flex-col overflow-y-auto bg-white flex-1">
               <div className="mb-4 md:mb-6">
                 <p className="text-xs font-bold text-gray-400 mb-1 md:mb-2 uppercase tracking-widest">{product.category}</p>
                 <DialogTitle className="text-2xl md:text-3xl font-bold mb-2 md:mb-3 leading-tight tracking-tight text-gray-900">{product.name}</DialogTitle>
