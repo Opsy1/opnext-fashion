@@ -84,7 +84,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                     <img 
                       src={src} 
                       alt={`${product.name} - view ${index + 1}`} 
-                      className="object-contain w-full h-full absolute inset-0 mix-blend-multiply"
+                      className="object-contain w-full h-full absolute inset-0 mix-blend-multiply transition-transform duration-700 ease-out hover:scale-110 hover:z-10"
                       referrerPolicy="no-referrer"
                     />
                   </div>

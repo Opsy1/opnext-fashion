@@ -71,8 +71,9 @@ export function Footer() {
                 <MapPin className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
                   {/* INSTRUCTION FOR USER: Change this to your real address */}
-                  123 Fashion Avenue<br />
-                  Style District, NY 10001
+                  3 Storey Building Opposite<br />
+                  Naomi Hospital, Ground Floor Shop 5&6,<br />
+                  Oke-Paadi Ogunpa Market Ibadan. 
                 </span>
               </li>
             </ul>
@@ -98,23 +99,17 @@ export function Footer() {
                 <Instagram className="h-4 w-4" />
               </a>
               <a 
-                href="#" 
+                href="https://www.tiktok.com/@ope_fayemi?is_from_webapp=1&sender_device=pc" 
                 target="_blank" 
                 rel="noopener noreferrer" 
                 className="bg-gray-50 p-2.5 rounded-full text-gray-600 hover:bg-black hover:text-white transition-all transform hover:scale-110"
-                aria-label="Twitter"
+                aria-label="TikTok"
               >
-                <Twitter className="h-4 w-4" />
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.85 2.85 0 0 1-5.2 1.74 2.85 2.85 0 0 1 2.16-4.8 4.83 4.83 0 0 1 3.71 4.25V22h3.45v-9.31a4.83 4.83 0 0 1-3.71-6z"/>
+                </svg>
               </a>
-              <a 
-                href="#" 
-                target="_blank" 
-                rel="noopener noreferrer" 
-                className="bg-gray-50 p-2.5 rounded-full text-gray-600 hover:bg-black hover:text-white transition-all transform hover:scale-110"
-                aria-label="Facebook"
-              >
-                <Facebook className="h-4 w-4" />
-              </a>
+              
             </div>
           </div>
         </div>
