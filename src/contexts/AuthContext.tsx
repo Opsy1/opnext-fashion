@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
-import { auth, logout } from '../lib/firebase';
+import { doc, setDoc } from 'firebase/firestore';
+import { auth, db, logout } from '../lib/firebase';
 
 interface AuthContextType {
   user: User | null;
@@ -16,8 +17,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
+      
+      if (currentUser) {
+        try {
+          // Save or update user data in Firestore every time they log in
+          await setDoc(doc(db, 'users', currentUser.uid), {
+            uid: currentUser.uid,
+            email: currentUser.email,
+            displayName: currentUser.displayName || '',
+            photoURL: currentUser.photoURL || '',
+            lastLoginAt: new Date().toISOString(),
+          }, { merge: true });
+        } catch (error) {
+          console.error("Error saving user data to Firestore:", error);
+        }
+      }
+      
       setLoading(false);
     });
 

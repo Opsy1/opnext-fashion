@@ -34,9 +34,9 @@ export const CartDrawer = () => {
     // Format cart text for WhatsApp
     let cartText = `*New Order Request*\n\n`;
     items.forEach(item => {
-      cartText += `• ${item.name} (x${item.quantity}) - ₦${(item.price * item.quantity).toFixed(2)}\n`;
+      cartText += `• ${item.name} (x${item.quantity}) - ₦${(item.price * item.quantity).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}\n`;
     });
-    cartText += `\n*Subtotal:* ₦${total.toFixed(2)}`;
+    cartText += `\n*Subtotal:* ₦${total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
     
     // Ensure you use international format. We use a placeholder here but it can be replaced with real number.
     const sellerPhoneNumber = '1234567890'; // Replace with the real seller's WhatsApp number
@@ -111,7 +111,7 @@ export const CartDrawer = () => {
                           <h4 className="text-base font-semibold text-gray-900 line-clamp-1">{item.name}</h4>
                           <p className="text-sm text-gray-500 mt-1 uppercase tracking-wider text-xs">{item.category}</p>
                         </div>
-                        <p className="text-base font-semibold text-gray-900 whitespace-nowrap">₦{(item.price * item.quantity).toFixed(2)}</p>
+                        <p className="text-base font-semibold text-gray-900 whitespace-nowrap">₦{(item.price * item.quantity).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
                       </div>
                       
                       <div className="flex items-center justify-between mt-4">
@@ -157,7 +157,7 @@ export const CartDrawer = () => {
               <div className="space-y-3 mb-6 font-medium text-sm text-gray-600">
                 <div className="flex justify-between">
                   <span>Subtotal</span>
-                  <span>₦{total.toFixed(2)}</span>
+                  <span>₦{total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
                 </div>
                 <div className="flex justify-between text-gray-500">
                   <span>Shipping</span>
@@ -165,7 +165,7 @@ export const CartDrawer = () => {
                 </div>
                 <div className="flex justify-between text-xl font-bold text-gray-900 pt-3 border-t border-gray-100 mt-3 border-dashed">
                   <span>Total Option</span>
-                  <span>₦{total.toFixed(2)}</span>
+                  <span>₦{total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
                 </div>
               </div>
               <Button 

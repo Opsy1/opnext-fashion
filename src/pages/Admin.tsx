@@ -19,7 +19,7 @@ export const Admin = () => {
   const [loading, setLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
   
   const [formData, setFormData] = useState({
@@ -27,6 +27,7 @@ export const Admin = () => {
     description: '',
     price: '',
     imageUrl: '',
+    images: [] as string[],
     category: '',
     stock: ''
   });
@@ -64,8 +65,8 @@ export const Admin = () => {
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setImageFile(e.target.files[0]);
+    if (e.target.files) {
+      setImageFiles(Array.from(e.target.files));
     }
   };
 
@@ -73,14 +74,21 @@ export const Admin = () => {
     e.preventDefault();
     
     let finalImageUrl = formData.imageUrl;
+    let finalImages = formData.images;
     
     try {
-      if (imageFile) {
+      if (imageFiles.length > 0) {
         setUploadingImage(true);
         try {
-          const imageRef = ref(storage, `products/${Date.now()}_${imageFile.name}`);
-          const snapshot = await uploadBytes(imageRef, imageFile);
-          finalImageUrl = await getDownloadURL(snapshot.ref);
+          const uploadedUrls = await Promise.all(
+            imageFiles.map(async (file) => {
+              const imageRef = ref(storage, `products/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`);
+              const snapshot = await uploadBytes(imageRef, file);
+              return await getDownloadURL(snapshot.ref);
+            })
+          );
+          finalImageUrl = uploadedUrls[0];
+          finalImages = uploadedUrls;
         } catch (uploadError: any) {
           console.error("Storage upload error:", uploadError);
           setUploadingImage(false);
@@ -97,9 +105,10 @@ export const Admin = () => {
         description: formData.description,
         price: parseFloat(formData.price),
         imageUrl: finalImageUrl,
+        images: finalImages,
         category: formData.category,
         stock: parseInt(formData.stock),
-        createdAt: Date.now()
+        createdAt: editingProduct ? (editingProduct.createdAt || Date.now()) : Date.now()
       };
 
       if (editingProduct) {
@@ -139,6 +148,7 @@ export const Admin = () => {
       description: product.description,
       price: product.price.toString(),
       imageUrl: product.imageUrl,
+      images: product.images || [],
       category: product.category,
       stock: product.stock.toString()
     });
@@ -152,10 +162,11 @@ export const Admin = () => {
       description: '',
       price: '',
       imageUrl: '',
+      images: [],
       category: '',
       stock: ''
     });
-    setImageFile(null);
+    setImageFiles([]);
   };
 
   if (!user || !isAdmin) {
@@ -212,7 +223,7 @@ export const Admin = () => {
                <div className="p-2 bg-purple-50 rounded-lg text-purple-600"><RefreshCw className="h-4 w-4" /></div>
             </div>
             <div className="text-3xl font-extrabold text-gray-900">
-              ₦{products.length > 0 ? (products.reduce((sum, p) => sum + p.price, 0) / products.length).toFixed(2) : '0.00'}
+              ₦{products.length > 0 ? (products.reduce((sum, p) => sum + p.price, 0) / products.length).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '0.00'}
             </div>
             <div className="mt-2 text-sm font-medium text-gray-400">Per item average</div>
           </div>
@@ -250,7 +261,7 @@ export const Admin = () => {
                 <DialogHeader className="p-6 pb-2">
                   <DialogTitle className="text-2xl font-bold text-gray-900">{editingProduct ? 'Edit Product' : 'Add New Product'}</DialogTitle>
                 </DialogHeader>
-                <div className="px-6 py-4 bg-gray-50/50 border-t border-gray-100">
+                <div className="px-6 py-4 bg-gray-50/50 border-t border-gray-100 overflow-y-auto max-h-[70vh]">
                   <form onSubmit={handleSubmit} className="space-y-5">
                     <div className="space-y-2">
                       <Label htmlFor="name" className="text-sm font-semibold text-gray-700">Product Name</Label>
@@ -275,22 +286,36 @@ export const Admin = () => {
                       <Input id="category" name="category" value={formData.category} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="e.g. Accessories" />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="image" className="text-sm font-semibold text-gray-700">Product Image</Label>
+                      <Label htmlFor="image" className="text-sm font-semibold text-gray-700">Product Images</Label>
                       <div className="flex items-center gap-4">
                          <Input 
                            id="image" 
                            name="image" 
                            type="file" 
                            accept="image/*"
+                           multiple
                            onChange={handleFileChange} 
                            required={!editingProduct && !formData.imageUrl} 
                            className="file:bg-black file:text-white file:border-none file:rounded-lg file:px-4 file:py-1 file:mr-4 file:font-semibold flex-1 h-30 items-center justify-center bg-white rounded-xl pt-2 pb-2 pl-3"
                          />
                       </div>
                       
-                      {formData.imageUrl && !imageFile && (
+                      {formData.images.length > 0 && imageFiles.length === 0 && (
+                        <div className="mt-4 p-3 bg-white rounded-xl border border-gray-200 flex items-start gap-3 flex-col">
+                          <span className="text-sm text-gray-500 font-medium">Current images (will be kept if no new files are uploaded):</span>
+                          <div className="flex gap-2 overflow-x-auto w-full">
+                            {formData.images.map((img, idx) => (
+                              <div key={idx} className="h-16 w-16 rounded-lg bg-gray-100 overflow-hidden shrink-0 border border-gray-200">
+                                 <img src={img} alt={`Current ${idx}`} className="w-full h-full object-cover" />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      
+                      {formData.imageUrl && formData.images.length === 0 && imageFiles.length === 0 && (
                         <div className="mt-4 p-3 bg-white rounded-xl border border-gray-200 flex items-center gap-3">
-                          <div className="h-12 w-12 rounded-lg bg-gray-100 overflow-hidden shrink-0">
+                          <div className="h-12 w-12 rounded-lg bg-gray-100 overflow-hidden shrink-0 border border-gray-200">
                              <img src={formData.imageUrl} alt="Current" className="w-full h-full object-cover" />
                           </div>
                           <span className="text-sm text-gray-500 font-medium">Current image will be used if no new file is uploaded.</span>
@@ -355,7 +380,7 @@ export const Admin = () => {
                          </div>
                        </TableCell>
                        <TableCell className="py-4 px-6 text-sm text-gray-500 hidden md:table-cell">{product.category}</TableCell>
-                       <TableCell className="py-4 px-6 text-right font-medium text-gray-900 text-sm">₦{product.price.toFixed(2)}</TableCell>
+                       <TableCell className="py-4 px-6 text-right font-medium text-gray-900 text-sm">₦{product.price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</TableCell>
                        <TableCell className="py-4 px-6 text-center">
                          {product.stock > 10 ? (
                            <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-100">

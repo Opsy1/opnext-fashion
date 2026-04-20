@@ -7,7 +7,6 @@ import { Badge } from './ui/badge';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogTitle,
   DialogTrigger,
 } from "./ui/dialog";
@@ -21,13 +20,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
 
-  const productImages = product.images?.length 
-    ? [product.imageUrl, ...product.images]
-    : [
-        product.imageUrl,
-        `https://picsum.photos/seed/${product.id}1/800/800`,
-        `https://picsum.photos/seed/${product.id}2/800/800`,
-      ];
+  // Fix doubling image: admin saves first image in both imageUrl and images[0].
+  // If product.images exist and isn't empty, use it. Otherwise fallback to imageUrl.
+  const productImages = product.images && product.images.length > 0 
+    ? product.images
+    : [product.imageUrl];
 
   useEffect(() => {
     if (isQuickViewOpen) {
@@ -40,143 +37,157 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
   return (
     <div className="group relative flex flex-col bg-white rounded-2xl overflow-hidden transition-all duration-300 hover:shadow-[0_8px_30px_rgb(0,0,0,0.06)] border border-gray-100/50">
-      <div className="aspect-[4/5] relative overflow-hidden bg-gray-50 flex items-center justify-center">
-        <img 
-          src={product.imageUrl} 
-          alt={product.name} 
-          className="object-cover w-full h-full transition-transform duration-700 ease-out group-hover:scale-105"
-          referrerPolicy="no-referrer"
-        />
-        
-        {/* Badges Overlays */}
-        <div className="absolute top-3 left-3 flex flex-col gap-2 z-10">
-          {product.stock <= 5 && product.stock > 0 && (
-            <Badge className="bg-orange-500 hover:bg-orange-600 text-white border-none font-semibold shadow-sm delay-100">
-              Only {product.stock} left
-            </Badge>
-          )}
-          {product.stock === 0 && (
-            <Badge className="bg-gray-900 text-white hover:bg-gray-900 border-none font-semibold shadow-sm">
-              Out of stock
-            </Badge>
-          )}
-        </div>
+      
+      <Dialog open={isQuickViewOpen} onOpenChange={setIsQuickViewOpen}>
+        <DialogTrigger 
+          nativeButton={false}
+          render={<div className="aspect-[4/5] relative overflow-hidden bg-gray-50 flex items-center justify-center cursor-pointer" />}
+        >
+            <img 
+              src={product.imageUrl} 
+              alt={product.name} 
+              className="object-cover w-full h-full transition-transform duration-700 ease-out group-hover:scale-105"
+              referrerPolicy="no-referrer"
+            />
+            
+            {/* Badges Overlays */}
+            <div className="absolute top-3 left-3 flex flex-col gap-2 z-10">
+              {product.stock <= 5 && product.stock > 0 && (
+                <Badge className="bg-orange-500 hover:bg-orange-600 text-white border-none font-semibold shadow-sm delay-100">
+                  Only {product.stock} left
+                </Badge>
+              )}
+              {product.stock === 0 && (
+                <Badge className="bg-gray-900 text-white hover:bg-gray-900 border-none font-semibold shadow-sm">
+                  Out of stock
+                </Badge>
+              )}
+            </div>
 
-        {/* Hover Actions */}
-        <div className="absolute inset-x-0 bottom-0 p-4 opacity-0 translate-y-4 transition-all duration-300 ease-out group-hover:opacity-100 group-hover:translate-y-0 flex gap-2 z-20">
-           <Dialog open={isQuickViewOpen} onOpenChange={setIsQuickViewOpen}>
-            <DialogTrigger render={<Button variant="secondary" size="icon" className="h-11 w-11 rounded-xl bg-white/90 backdrop-blur-sm hover:bg-white text-gray-900 shadow-sm shrink-0" title="Quick View" />}>
-              <Eye className="h-5 w-5" />
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-[800px] p-0 overflow-hidden rounded-3xl border-none shadow-2xl">
-              <div className="flex flex-col md:flex-row h-full max-h-[85vh]">
-                <div className="w-full md:w-1/2 aspect-square md:aspect-auto relative bg-gray-50 shrink-0 group/gallery overflow-hidden">
-                  <div 
-                    className="flex w-full h-full transition-transform duration-500 ease-in-out md:absolute md:inset-0"
-                    style={{ transform: `translateX(-${currentImageIndex * 100}%)` }}
-                  >
-                    {productImages.map((src, index) => (
-                      <div key={index} className="w-full h-full flex-shrink-0 relative">
-                        <img 
-                          src={src} 
-                          alt={`${product.name} - view ${index + 1}`} 
-                          className="object-cover w-full h-full absolute inset-0"
-                          referrerPolicy="no-referrer"
-                        />
-                      </div>
-                    ))}
+            {/* Quick View Icon Overlay - Visible on desktop hover, hidden on mobile */}
+            <div className="absolute inset-0 bg-black/5 opacity-0 group-hover:opacity-100 transition-opacity hidden md:flex items-center justify-center">
+               <div className="bg-white/90 backdrop-blur-sm text-gray-900 rounded-full p-3 shadow-lg transform translate-y-4 group-hover:translate-y-0 transition-all duration-300">
+                 <Eye className="h-6 w-6" />
+               </div>
+            </div>
+        </DialogTrigger>
+
+        <DialogContent className="sm:max-w-[800px] w-[95vw] p-0 overflow-hidden rounded-3xl border-none shadow-2xl max-h-[90vh]">
+          <div className="flex flex-col md:flex-row h-full max-h-[90vh]">
+            <div className="w-full md:w-1/2 h-[35vh] md:h-auto relative bg-gray-50 flex items-center justify-center shrink-0 group/gallery overflow-hidden">
+              <div 
+                className="flex w-full h-full transition-transform duration-500 ease-in-out md:absolute md:inset-0"
+                style={{ transform: `translateX(-${currentImageIndex * 100}%)` }}
+              >
+                {productImages.map((src, index) => (
+                  <div key={index} className="w-full h-full flex-shrink-0 relative flex items-center justify-center">
+                    <img 
+                      src={src} 
+                      alt={`${product.name} - view ${index + 1}`} 
+                      className="object-contain w-full h-full absolute inset-0 mix-blend-multiply"
+                      referrerPolicy="no-referrer"
+                    />
                   </div>
-                  
-                  {/* Gallery Controls */}
+                ))}
+              </div>
+              
+              {/* Gallery Controls (only if multiple images) */}
+              {productImages.length > 1 && (
+                <>
                   <button 
                     onClick={prevImage}
-                    className="absolute left-4 top-1/2 -translate-y-1/2 z-20 bg-white/80 hover:bg-white p-2 rounded-full shadow-[0_4px_14px_0_rgb(0,0,0,0.1)] backdrop-blur-sm opacity-0 group-hover/gallery:opacity-100 transition-all duration-300"
+                    className="absolute left-2 md:left-4 top-1/2 -translate-y-1/2 z-20 bg-white/80 hover:bg-white p-1.5 md:p-2 rounded-full shadow-md backdrop-blur-sm transition-all duration-300"
                   >
-                    <ChevronLeft className="w-5 h-5 text-gray-800" />
+                    <ChevronLeft className="w-4 h-4 md:w-5 md:h-5 text-gray-800" />
                   </button>
                   <button 
                     onClick={nextImage}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 z-20 bg-white/80 hover:bg-white p-2 rounded-full shadow-[0_4px_14px_0_rgb(0,0,0,0.1)] backdrop-blur-sm opacity-0 group-hover/gallery:opacity-100 transition-all duration-300"
+                    className="absolute right-2 md:right-4 top-1/2 -translate-y-1/2 z-20 bg-white/80 hover:bg-white p-1.5 md:p-2 rounded-full shadow-md backdrop-blur-sm transition-all duration-300"
                   >
-                    <ChevronRight className="w-5 h-5 text-gray-800" />
+                    <ChevronRight className="w-4 h-4 md:w-5 md:h-5 text-gray-800" />
                   </button>
 
                   {/* Gallery Indicators */}
-                  <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex gap-1.5 p-2 bg-black/10 backdrop-blur-md rounded-full">
+                  <div className="absolute bottom-4 md:bottom-6 left-1/2 -translate-x-1/2 z-20 flex gap-1.5 p-1.5 md:p-2 bg-black/20 backdrop-blur-md rounded-full">
                     {productImages.map((_, index) => (
                       <button
                         key={index}
                         onClick={() => setCurrentImageIndex(index)}
-                        className={`h-2 rounded-full transition-all duration-300 shadow-sm ${
-                          index === currentImageIndex ? 'w-5 bg-white' : 'w-2 bg-white/60 hover:bg-white/90'
+                        className={`h-1.5 md:h-2 rounded-full transition-all duration-300 shadow-sm ${
+                          index === currentImageIndex ? 'w-4 md:w-5 bg-white' : 'w-1.5 md:w-2 bg-white/60 hover:bg-white/90'
                         }`}
                       />
                     ))}
                   </div>
-                </div>
-                <div className="w-full md:w-1/2 p-8 md:p-10 flex flex-col overflow-y-auto bg-white">
-                  <div className="mb-6">
-                    <p className="text-xs font-bold text-gray-400 mb-2 uppercase tracking-widest">{product.category}</p>
-                    <DialogTitle className="text-3xl font-bold mb-3 leading-tight tracking-tight text-gray-900">{product.name}</DialogTitle>
-                    <p className="text-2xl font-light text-gray-900">₦{product.price.toFixed(2)}</p>
-                  </div>
-                  
-                  <div className="mb-8">
-                    <p className="text-base text-gray-500 leading-relaxed font-light">
-                      {product.description}
-                    </p>
-                  </div>
-                  
-                  <div className="mt-auto pt-8 border-t border-gray-100">
-                    <div className="flex items-center justify-between mb-6">
-                      <span className="text-sm font-medium text-gray-900">Availability</span>
-                      {product.stock > 10 ? (
-                        <span className="text-sm font-medium text-green-600 flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full bg-green-500"></span> In Stock ({product.stock})
-                        </span>
-                      ) : product.stock > 0 ? (
-                        <span className="text-sm font-medium text-orange-500 flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full bg-orange-500"></span> Low Stock ({product.stock})
-                        </span>
-                      ) : (
-                        <span className="text-sm font-medium text-red-500 flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full bg-red-500"></span> Out of Stock
-                        </span>
-                      )}
-                    </div>
-                    
-                    <Button 
-                      className="w-full h-12 rounded-xl bg-black text-white hover:bg-gray-800 text-base font-medium shadow-lg shadow-black/10 transition-all active:scale-[0.98]" 
-                      onClick={() => {
-                        addToCart(product);
-                        setIsQuickViewOpen(false);
-                      }}
-                      disabled={product.stock === 0}
-                    >
-                      <ShoppingCart className="mr-2 h-5 w-5" />
-                      {product.stock === 0 ? 'Out of Stock' : 'Add to Cart'}
-                    </Button>
-                  </div>
-                </div>
+                </>
+              )}
+            </div>
+            
+            <div className="w-full md:w-1/2 p-5 md:p-10 flex flex-col overflow-y-auto bg-white flex-1">
+              <div className="mb-4 md:mb-6">
+                <p className="text-xs font-bold text-gray-400 mb-1 md:mb-2 uppercase tracking-widest">{product.category}</p>
+                <DialogTitle className="text-2xl md:text-3xl font-bold mb-2 md:mb-3 leading-tight tracking-tight text-gray-900">{product.name}</DialogTitle>
+                <p className="text-xl md:text-2xl font-light text-gray-900">₦{product.price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
               </div>
-            </DialogContent>
-          </Dialog>
+              
+              <div className="mb-6 md:mb-8 flex-1">
+                <p className="text-sm md:text-base text-gray-500 leading-relaxed font-light">
+                  {product.description}
+                </p>
+              </div>
+              
+              <div className="mt-auto pt-4 md:pt-8 border-t border-gray-100 pb-4 md:pb-0">
+                <div className="flex items-center justify-between mb-4 md:mb-6">
+                  <span className="text-xs md:text-sm font-medium text-gray-900">Availability</span>
+                  {product.stock > 10 ? (
+                    <span className="text-xs md:text-sm font-medium text-green-600 flex items-center gap-1.5 md:gap-2">
+                      <span className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-green-500"></span> In Stock ({product.stock})
+                    </span>
+                  ) : product.stock > 0 ? (
+                    <span className="text-xs md:text-sm font-medium text-orange-500 flex items-center gap-1.5 md:gap-2">
+                      <span className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-orange-500"></span> Low Stock ({product.stock})
+                    </span>
+                  ) : (
+                    <span className="text-xs md:text-sm font-medium text-red-500 flex items-center gap-1.5 md:gap-2">
+                      <span className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-red-500"></span> Out of Stock
+                    </span>
+                  )}
+                </div>
+                
+                <Button 
+                  className="w-full h-11 md:h-12 rounded-xl bg-black text-white hover:bg-gray-800 text-sm md:text-base font-medium shadow-lg shadow-black/10 transition-all active:scale-[0.98]" 
+                  onClick={() => {
+                    addToCart(product);
+                    setIsQuickViewOpen(false);
+                  }}
+                  disabled={product.stock === 0}
+                >
+                  <ShoppingCart className="mr-2 h-4 w-4 md:h-5 md:w-5" />
+                  {product.stock === 0 ? 'Out of Stock' : 'Add to Cart'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
+      <div className="p-4 md:p-5 flex flex-col flex-1">
+        <p className="text-[10px] md:text-xs font-semibold text-gray-400 mb-1 md:mb-1.5 uppercase tracking-wider">{product.category}</p>
+        <div className="flex flex-col gap-1 mb-3">
+          <h3 className="font-semibold text-sm md:text-base text-gray-900 leading-tight line-clamp-2" title={product.name}>{product.name}</h3>
+          <span className="font-medium text-sm md:text-base text-gray-900 mt-0.5">₦{product.price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+        </div>
+        
+        {/* Always visible Add to Cart button */}
+        <div className="mt-auto pt-2 border-t border-gray-50/50">
           <Button 
-            className="flex-1 h-11 rounded-xl bg-black/90 backdrop-blur-sm text-white hover:bg-black font-medium shadow-sm" 
+            className="w-full h-9 md:h-10 rounded-lg bg-black text-white hover:bg-gray-800 font-medium shadow-sm text-xs md:text-sm" 
             onClick={() => addToCart(product)}
             disabled={product.stock === 0}
           >
+            <ShoppingCart className="mr-1.5 h-3.5 w-3.5" />
             {product.stock === 0 ? 'Sold Out' : 'Add to Cart'}
           </Button>
-        </div>
-      </div>
-
-      <div className="p-5 flex flex-col flex-1">
-        <p className="text-xs font-semibold text-gray-400 mb-1.5 uppercase tracking-wider">{product.category}</p>
-        <div className="flex justify-between items-start gap-4 mb-2">
-          <h3 className="font-semibold text-base text-gray-900 leading-tight line-clamp-2 pr-2" title={product.name}>{product.name}</h3>
-          <span className="font-medium text-base text-gray-900 whitespace-nowrap mt-0.5">₦{product.price.toFixed(2)}</span>
         </div>
       </div>
     </div>
