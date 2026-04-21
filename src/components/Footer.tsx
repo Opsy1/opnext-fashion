@@ -67,8 +67,8 @@ export function Footer() {
                 <Phone className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
                   {/* INSTRUCTION FOR USER: Change this phone number */}
-                  <a href="tel:+1234567890" className="hover:text-black transition-colors">
-                    +1 (234) 567-890
+                  <a href="tel:+2347069214993" className="hover:text-black transition-colors">
+                    +2347069214993
                   </a>
                 </span>
               </li>
