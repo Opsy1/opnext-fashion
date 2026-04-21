@@ -7,5 +7,6 @@ export interface Product {
   images?: string[];
   category: string;
   stock: number;
+  isAvailable?: boolean;
   createdAt?: number;
 }

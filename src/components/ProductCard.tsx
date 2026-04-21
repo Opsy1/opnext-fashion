@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { ShoppingCart, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Product } from '../types';
 import { useCart } from '../contexts/CartContext';
+import { useAuth } from '../contexts/AuthContext';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
+import { toast } from 'sonner';
 import {
   Dialog,
   DialogContent,
@@ -17,6 +19,7 @@ interface ProductCardProps {
 
 export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const { addToCart } = useCart();
+  const { user } = useAuth();
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
 
@@ -26,6 +29,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
     ? product.images
     : [product.imageUrl];
 
+  const isAvailable = product.hasOwnProperty('isAvailable') 
+    ? product.isAvailable 
+    : product.stock > 0;
+
   useEffect(() => {
     if (isQuickViewOpen) {
       setCurrentImageIndex(0);
@@ -34,6 +41,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
   const nextImage = () => setCurrentImageIndex((prev) => (prev + 1) % productImages.length);
   const prevImage = () => setCurrentImageIndex((prev) => (prev - 1 + productImages.length) % productImages.length);
+
+  const handleAddToCart = () => {
+    if (!user) {
+      toast.error('Please sign in to add items to your cart.');
+      return;
+    }
+    addToCart(product);
+    setIsQuickViewOpen(false);
+  };
 
   return (
     <div className="group relative flex flex-col bg-white rounded-2xl overflow-hidden transition-all duration-300 hover:shadow-[0_8px_30px_rgb(0,0,0,0.06)] border border-gray-100/50">
@@ -52,12 +68,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             
             {/* Badges Overlays */}
             <div className="absolute top-3 left-3 flex flex-col gap-2 z-10">
-              {product.stock <= 5 && product.stock > 0 && (
-                <Badge className="bg-orange-500 hover:bg-orange-600 text-white border-none font-semibold shadow-sm delay-100">
-                  Only {product.stock} left
-                </Badge>
-              )}
-              {product.stock === 0 && (
+              {!isAvailable && (
                 <Badge className="bg-gray-900 text-white hover:bg-gray-900 border-none font-semibold shadow-sm">
                   Out of stock
                 </Badge>
@@ -139,13 +150,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               <div className="mt-auto pt-4 md:pt-8 border-t border-gray-100 pb-4 md:pb-0">
                 <div className="flex items-center justify-between mb-4 md:mb-6">
                   <span className="text-xs md:text-sm font-medium text-gray-900">Availability</span>
-                  {product.stock > 10 ? (
+                  {isAvailable ? (
                     <span className="text-xs md:text-sm font-medium text-green-600 flex items-center gap-1.5 md:gap-2">
-                      <span className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-green-500"></span> In Stock ({product.stock})
-                    </span>
-                  ) : product.stock > 0 ? (
-                    <span className="text-xs md:text-sm font-medium text-orange-500 flex items-center gap-1.5 md:gap-2">
-                      <span className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-orange-500"></span> Low Stock ({product.stock})
+                      <span className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-green-500"></span> In Stock
                     </span>
                   ) : (
                     <span className="text-xs md:text-sm font-medium text-red-500 flex items-center gap-1.5 md:gap-2">
@@ -156,14 +163,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 
                 <Button 
                   className="w-full h-11 md:h-12 rounded-xl bg-black text-white hover:bg-gray-800 text-sm md:text-base font-medium shadow-lg shadow-black/10 transition-all active:scale-[0.98]" 
-                  onClick={() => {
-                    addToCart(product);
-                    setIsQuickViewOpen(false);
-                  }}
-                  disabled={product.stock === 0}
+                  onClick={handleAddToCart}
+                  disabled={!isAvailable}
                 >
                   <ShoppingCart className="mr-2 h-4 w-4 md:h-5 md:w-5" />
-                  {product.stock === 0 ? 'Out of Stock' : 'Add to Cart'}
+                  {!isAvailable ? 'Out of Stock' : 'Add to Cart'}
                 </Button>
               </div>
             </div>
@@ -182,11 +186,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         <div className="mt-auto pt-2 border-t border-gray-50/50">
           <Button 
             className="w-full h-9 md:h-10 rounded-lg bg-black text-white hover:bg-gray-800 font-medium shadow-sm text-xs md:text-sm" 
-            onClick={() => addToCart(product)}
-            disabled={product.stock === 0}
+            onClick={handleAddToCart}
+            disabled={!isAvailable}
           >
             <ShoppingCart className="mr-1.5 h-3.5 w-3.5" />
-            {product.stock === 0 ? 'Sold Out' : 'Add to Cart'}
+            {!isAvailable ? 'Sold Out' : 'Add to Cart'}
           </Button>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ShoppingCart, Package, LogIn, LogOut, Settings, Search, Menu } from 'lucide-react';
+import { ShoppingCart, Package, LogIn, LogOut, Settings, Search, Menu, Eye, EyeOff, History } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { Button } from './ui/button';
@@ -34,6 +34,7 @@ export const Navbar = () => {
   const [isResetMode, setIsResetMode] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();
@@ -175,6 +176,10 @@ export const Navbar = () => {
                     </DropdownMenuLabel>
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => navigate('/orders')} className="cursor-pointer flex items-center w-full">
+                    <History className="mr-2 h-4 w-4" />
+                    <span>My Orders</span>
+                  </DropdownMenuItem>
                   {isAdmin && (
                     <>
                       <DropdownMenuItem onClick={() => navigate('/admin')} className="cursor-pointer flex items-center w-full">
@@ -273,15 +278,29 @@ export const Navbar = () => {
                     </button>
                   )}
                 </div>
-                <Input 
-                  id="password" 
-                  type="password" 
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required 
-                  className="bg-gray-50 border-gray-200"
-                />
+                <div className="relative">
+                  <Input 
+                    id="password" 
+                    type={showPassword ? "text" : "password"} 
+                    placeholder="••••••••"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required 
+                    className="bg-gray-50 border-gray-200 pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 focus:outline-none"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? (
+                       <EyeOff className="h-5 w-5" />
+                    ) : (
+                       <Eye className="h-5 w-5" />
+                    )}
+                  </button>
+                </div>
               </div>
             )}
             <Button type="submit" className="w-full bg-black text-white hover:bg-gray-800" disabled={loading}>

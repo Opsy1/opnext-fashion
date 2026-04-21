@@ -13,6 +13,7 @@ import { CartDrawer } from './components/CartDrawer';
 import { Home } from './pages/Home';
 import { Shop } from './pages/Shop';
 import { Admin } from './pages/Admin';
+import { Orders } from './pages/Orders';
 import { Toaster } from './components/ui/sonner';
 
 export default function App() {
@@ -27,6 +28,7 @@ export default function App() {
                 <Route path="/" element={<Home />} />
                 <Route path="/shop" element={<Shop />} />
                 <Route path="/admin" element={<Admin />} />
+                <Route path="/orders" element={<Orders />} />
               </Routes>
             </main>
             <Footer />

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
 import { 
   Instagram, 
   Twitter, 
@@ -11,6 +12,8 @@ import {
 } from 'lucide-react';
 
 export function Footer() {
+  const { isAdmin } = useAuth();
+  
   return (
     <footer className="bg-white border-t border-gray-100 pt-16 pb-8 mt-12 w-full">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -37,11 +40,13 @@ export function Footer() {
                 <Link to="/" className="text-sm text-gray-500 hover:text-black transition-colors">Home</Link>
               </li>
               <li>
-                <Link to="/" className="text-sm text-gray-500 hover:text-black transition-colors">Shop Collection</Link>
+                <Link to="/shop" className="text-sm text-gray-500 hover:text-black transition-colors">Shop Collection</Link>
               </li>
-              <li>
-                <Link to="/admin" className="text-sm text-gray-500 hover:text-black transition-colors">Admin Dashboard</Link>
-              </li>
+              {isAdmin && (
+                <li>
+                  <Link to="/admin" className="text-sm text-gray-500 hover:text-black transition-colors">Admin Dashboard</Link>
+                </li>
+              )}
             </ul>
           </div>
 
@@ -106,7 +111,7 @@ export function Footer() {
                 aria-label="TikTok"
               >
                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.85 2.85 0 0 1-5.2 1.74 2.85 2.85 0 0 1 2.16-4.8 4.83 4.83 0 0 1 3.71 4.25V22h3.45v-9.31a4.83 4.83 0 0 1-3.71-6z"/>
+                  <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.16-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72V12.7c-2.31-.76-4.96.22-5.95 2.51-.55 1.25-.41 2.81.33 3.95 1.05 1.53 3.19 1.93 4.88 1.05 1.34-.69 2.1-2.15 2.14-3.66.07-5.46.04-10.92.04-16.38h3.75z"/>
                 </svg>
               </a>
               

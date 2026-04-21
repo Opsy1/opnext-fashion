@@ -45,10 +45,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     user,
     loading,
     logout,
-    // For demo purposes, we'll consider any logged-in user an admin if they have a specific email, 
-    // or just let anyone be an admin for now to test the functionality.
-    // In a real app, you'd check a custom claim or a user document in Firestore.
-    isAdmin: !!user, 
+    isAdmin: user?.email === 'opefayemi1@gmail.com', 
   };
 
   return (

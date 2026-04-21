@@ -29,7 +29,7 @@ export const Admin = () => {
     imageUrl: '',
     images: [] as string[],
     category: '',
-    stock: ''
+    isAvailable: true
   });
 
   useEffect(() => {
@@ -107,7 +107,8 @@ export const Admin = () => {
         imageUrl: finalImageUrl,
         images: finalImages,
         category: formData.category,
-        stock: parseInt(formData.stock),
+        stock: formData.isAvailable ? 1 : 0,
+        isAvailable: formData.isAvailable,
         createdAt: editingProduct ? (editingProduct.createdAt || Date.now()) : Date.now()
       };
 
@@ -150,7 +151,7 @@ export const Admin = () => {
       imageUrl: product.imageUrl,
       images: product.images || [],
       category: product.category,
-      stock: product.stock.toString()
+       isAvailable: product.isAvailable ?? product.stock > 0
     });
     setIsDialogOpen(true);
   };
@@ -164,7 +165,7 @@ export const Admin = () => {
       imageUrl: '',
       images: [],
       category: '',
-      stock: ''
+      isAvailable: true
     });
     setImageFiles([]);
   };
@@ -230,13 +231,13 @@ export const Admin = () => {
           
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
             <div className="flex justify-between items-start mb-4">
-               <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider text-orange-500">Low Stock</div>
+               <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider text-orange-500">Out of Stock</div>
                <div className="p-2 bg-orange-50 rounded-lg text-orange-600"><Box className="h-4 w-4" /></div>
             </div>
             <div className="text-3xl font-extrabold text-gray-900">
-              {products.filter(p => p.stock < 10).length}
+              {products.filter(p => p.hasOwnProperty('isAvailable') ? !p.isAvailable : p.stock === 0).length}
             </div>
-            <div className="mt-2 text-sm font-medium text-orange-500">Items need restock</div>
+            <div className="mt-2 text-sm font-medium text-orange-500">Items unavailable</div>
           </div>
         </div>
 
@@ -277,8 +278,18 @@ export const Admin = () => {
                         <Input id="price" name="price" type="number" step="0.01" min="0" value={formData.price} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="0.00" />
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="stock" className="text-sm font-semibold text-gray-700">Stock Quantity</Label>
-                        <Input id="stock" name="stock" type="number" min="0" value={formData.stock} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="10" />
+                        <Label htmlFor="isAvailable" className="text-sm font-semibold text-gray-700">Availability</Label>
+                        <select 
+                          id="isAvailable" 
+                          name="isAvailable" 
+                          value={formData.isAvailable ? 'true' : 'false'} 
+                          onChange={(e) => setFormData({...formData, isAvailable: e.target.value === 'true'})} 
+                          required 
+                          className="flex h-11 w-full items-center justify-between rounded-xl border border-input bg-white px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-black focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <option value="true">In Stock</option>
+                          <option value="false">Out of Stock</option>
+                        </select>
                       </div>
                     </div>
                     <div className="space-y-2">
@@ -382,13 +393,9 @@ export const Admin = () => {
                        <TableCell className="py-4 px-6 text-sm text-gray-500 hidden md:table-cell">{product.category}</TableCell>
                        <TableCell className="py-4 px-6 text-right font-medium text-gray-900 text-sm">₦{product.price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</TableCell>
                        <TableCell className="py-4 px-6 text-center">
-                         {product.stock > 10 ? (
+                         {(product.hasOwnProperty('isAvailable') ? product.isAvailable : product.stock > 0) ? (
                            <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-100">
-                             In Stock ({product.stock})
-                           </div>
-                         ) : product.stock > 0 ? (
-                           <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-orange-50 text-orange-700 border border-orange-100">
-                             Low Stock ({product.stock})
+                             In Stock
                            </div>
                          ) : (
                            <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-200">

@@ -12,10 +12,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { toast } from 'sonner';
 
 const heroImages = [
-  "https://images.unsplash.com/photo-1441986300917-64674bd600d8?q=80&w=2670&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1445205170230-053b83016050?q=80&w=2671&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1469334031218-e382a71b716b?q=80&w=2670&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?q=80&w=2670&auto=format&fit=crop"
+  "https://images.unsplash.com/photo-1593030761757-71fae45fa0e7?q=80&w=2671&auto=format&fit=crop",
+  "https://images.unsplash.com/photo-1490114538077-0a7f8cb49891?q=80&w=2670&auto=format&fit=crop",
+  "https://images.unsplash.com/photo-1603252109303-2751441dd157?q=80&w=2670&auto=format&fit=crop",
+  "https://images.unsplash.com/photo-1441984904996-e0b6ba687e04?q=80&w=2670&auto=format&fit=crop"
 ];
 
 export const Home = () => {
@@ -336,8 +336,8 @@ export const Home = () => {
           </div>
           <div className="relative h-[500px] rounded-3xl overflow-hidden shadow-2xl">
             <img 
-              src="https://images.unsplash.com/photo-1490481651871-ab68de25d43d?q=80&w=2670&auto=format&fit=crop" 
-              alt="About Opnext Fashion" 
+              src="https://images.unsplash.com/photo-1551488831-00ddcb6c6bd3?q=80&w=2670&auto=format&fit=crop" 
+              alt="Menswear clothing rack with suits, jackets, and shirts" 
               className="absolute inset-0 w-full h-full object-cover object-center"
             />
           </div>

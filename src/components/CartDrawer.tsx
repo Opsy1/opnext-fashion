@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Minus, Plus, Trash2, ShoppingBag, CreditCard, CheckCircle2, Package, Truck, Info } from 'lucide-react';
+import { Minus, Plus, Trash2, ShoppingBag, CreditCard, CheckCircle2, Package, Truck, Info, History } from 'lucide-react';
 import { useCart } from '../contexts/CartContext';
+import { useAuth } from '../contexts/AuthContext';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -20,26 +21,31 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 import { toast } from 'sonner';
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { Link, useNavigate } from 'react-router-dom';
 
 export const CartDrawer = () => {
   const { items, isCartOpen, setIsCartOpen, updateQuantity, removeFromCart, total, clearCart } = useCart();
+  const { user } = useAuth();
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isSuccessOpen, setIsSuccessOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const navigate = useNavigate();
 
-  const startCheckout = () => {
+  const startCheckout = async () => {
     if (items.length === 0) return;
     setIsCartOpen(false);
     
     // Format cart text for WhatsApp
     let cartText = `*New Order Request*\n\n`;
     items.forEach(item => {
-      cartText += `• ${item.name} (x${item.quantity}) - ₦${(item.price * item.quantity).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}\n`;
+      cartText += `• ${item.name} (x${item.quantity}) - ₦${(item.price * item.quantity).toFixed(2)}\n`;
     });
-    cartText += `\n*Subtotal:* ₦${total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+    cartText += `\n*Subtotal:* ₦${total.toFixed(2)}`;
     
     // Ensure you use international format. We use a placeholder here but it can be replaced with real number.
-    const sellerPhoneNumber = '1234567890'; // Replace with the real seller's WhatsApp number
+    const sellerPhoneNumber = '+2347069214993'; // Replace with the real seller's WhatsApp number
     const encodedText = encodeURIComponent(cartText);
     const whatsappUrl = `https://wa.me/${sellerPhoneNumber}?text=${encodedText}`;
     
@@ -77,7 +83,23 @@ export const CartDrawer = () => {
           </SheetHeader>
 
           <div className="flex-1 overflow-y-auto p-6 bg-gray-50/50">
-            {items.length === 0 ? (
+            {!user ? (
+              <div className="flex flex-col items-center justify-center h-full text-center space-y-6">
+                <div className="h-24 w-24 bg-gray-100 rounded-full flex items-center justify-center text-gray-400">
+                  <ShoppingBag className="h-10 w-10" />
+                </div>
+                <div className="space-y-2">
+                  <h3 className="text-xl font-semibold text-gray-900">Sign in to view your cart</h3>
+                  <p className="text-gray-500 max-w-[250px]">You must be logged in to add items and checkout.</p>
+                </div>
+                <Button 
+                  className="bg-black text-white hover:bg-gray-800 rounded-full px-8 h-12"
+                  onClick={() => setIsCartOpen(false)}
+                >
+                  Close
+                </Button>
+              </div>
+            ) : items.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-full text-center space-y-6">
                 <div className="h-24 w-24 bg-gray-100 rounded-full flex items-center justify-center text-gray-400">
                   <ShoppingBag className="h-10 w-10" />
