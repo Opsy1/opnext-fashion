@@ -278,7 +278,7 @@ export const CartDrawer = () => {
             {items.find(i => i.product.id === editingVariationsFor)?.product.variations?.map((variation: ProductVariation, idx: number) => (
               <div key={idx} className="space-y-2">
                 <Label className="text-sm font-medium">{variation.name}</Label>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-3">
                   {variation.value?.split(',').map((val: string) => (
                     <button
                       key={val.trim()}
@@ -292,10 +292,10 @@ export const CartDrawer = () => {
                         }
                         setTempVariations(newVariations);
                       }}
-                      className={`px-3 py-1.5 rounded-lg text-sm border ${
+                      className={`px-5 py-3 rounded-xl text-base font-semibold border-2 transition-all duration-200 ${
                         tempVariations.find(v => v.name === variation.name && v.value === val.trim())
-                          ? 'bg-black text-white border-black'
-                          : 'bg-white text-gray-700 border-gray-200 hover:border-gray-300'
+                          ? 'bg-black text-white border-black shadow-lg'
+                          : 'bg-white text-gray-700 border-gray-300 hover:border-black hover:shadow-md hover:bg-gray-50'
                       }`}
                     >
                       {val.trim()}
