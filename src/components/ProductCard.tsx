@@ -161,24 +161,32 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               </div>
               
               {product.variations && product.variations.length > 0 && (
-                <div className="mb-6 space-y-3">
+                <div className="mb-6 space-y-4">
                   {product.variations.map((variation) => (
-                    <div key={variation.name} className="space-y-2">
-                      <span className="text-xs font-semibold text-gray-700 uppercase tracking-wider">{variation.name}</span>
+                    <div key={variation.name} className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-gray-900 uppercase tracking-wider">{variation.name}</span>
+                        {!selectedVariations.find(v => v.name === variation.name) && (
+                          <span className="text-[10px] font-medium text-amber-600">Required</span>
+                        )}
+                      </div>
                       <div className="flex flex-wrap gap-2">
-                        {variation.value?.split(',').map((val) => (
-                          <button
-                            key={val.trim()}
-                            onClick={() => updateVariation(variation.name, val.trim(), variation.priceModifier)}
-                            className={`px-3 py-1.5 rounded-lg text-sm border transition-colors ${
-                              selectedVariations.find(v => v.name === variation.name && v.value === val.trim())
-                                ? 'bg-black text-white border-black'
-                                : 'bg-white text-gray-700 border-gray-200 hover:border-gray-300'
-                            }`}
-                          >
-                            {val.trim()}
-                          </button>
-                        ))}
+                        {variation.value?.split(',').map((val) => {
+                          const isSelected = selectedVariations.find(v => v.name === variation.name && v.value === val.trim());
+                          return (
+                            <button
+                              key={val.trim()}
+                              onClick={() => updateVariation(variation.name, val.trim(), variation.priceModifier)}
+                              className={`px-4 py-2 rounded-lg text-sm font-medium border transition-all ${
+                                isSelected
+                                  ? 'bg-black text-white border-black shadow-md'
+                                  : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400 hover:shadow-sm'
+                              }`}
+                            >
+                              {val.trim()}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
@@ -200,7 +208,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 </div>
                 
                 <Button 
-                  className="w-full h-11 md:h-12 rounded-xl bg-black text-white hover:bg-gray-800 text-sm md:text-base font-medium shadow-lg shadow-black/10 transition-all active:scale-[0.98]" 
+                  className={`w-full h-11 md:h-12 rounded-xl text-sm md:text-base font-medium shadow-lg shadow-black/10 transition-all active:scale-[0.98] ${!isAvailable ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-black text-white hover:bg-gray-800'}`}
                   onClick={handleAddToCart}
                   disabled={!isAvailable}
                 >

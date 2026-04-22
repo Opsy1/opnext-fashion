@@ -41,6 +41,11 @@ export const CartDrawer = () => {
     setEditingVariationsFor(item.product.id);
   };
 
+  const hasMissingVariations = items.some(item => {
+    if (!item.product.variations || item.product.variations.length === 0) return false;
+    return !item.selectedVariations || item.selectedVariations.length !== item.product.variations.length;
+  });
+
   const saveVariations = () => {
     if (editingVariationsFor) {
       updateVariations(editingVariationsFor, tempVariations);
@@ -62,18 +67,29 @@ export const CartDrawer = () => {
 
   const startCheckout = async () => {
     if (items.length === 0) return;
+    
+    const missingVariations = items.filter(item => {
+      if (!item.product.variations || item.product.variations.length === 0) return false;
+      return !item.selectedVariations || item.selectedVariations.length !== item.product.variations.length;
+    });
+    
+    if (missingVariations.length > 0) {
+      toast.error('Please select variations for all products before checkout');
+      return;
+    }
+    
     setIsCartOpen(false);
     
     let cartText = `*New Order Request*\n\n`;
     items.forEach(item => {
       let itemPrice = getItemPrice(item);
-      cartText += `• ${item.product.name} (x${item.quantity}) - ₦${(itemPrice * item.quantity).toFixed(2)}\n`;
+      cartText += `• ${item.product.name} (x${item.quantity}) - ₦${(itemPrice * item.quantity).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}\n`;
       if (item.selectedVariations && item.selectedVariations.length > 0) {
         const varText = item.selectedVariations.map((v: ProductVariation) => `${v.name}: ${v.value}`).join(', ');
         cartText += `  Variations: ${varText}\n`;
       }
     });
-    cartText += `\n*Subtotal:* ₦${total.toFixed(2)}`;
+    cartText += `\n*Subtotal:* ₦${total.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
     
     const sellerPhoneNumber = '+2347069214993';
     const encodedText = encodeURIComponent(cartText);
@@ -163,14 +179,25 @@ export const CartDrawer = () => {
                           <h4 className="text-sm sm:text-base font-semibold text-gray-900 line-clamp-1">{item.product.name}</h4>
                           <p className="text-xs sm:text-sm text-gray-500 mt-0.5 uppercase tracking-wider">{item.product.category}</p>
                           {item.product.variations && item.product.variations.length > 0 && (
-                            <button 
-                              onClick={() => openVariationEditor(item)}
-                              className="text-xs text-blue-600 underline mt-1 hover:text-blue-800 text-left"
-                            >
-                              {item.selectedVariations && item.selectedVariations.length > 0
-                                ? item.selectedVariations.map((v: ProductVariation) => v.value).join(', ')
-                                : 'Select variations'}
-                            </button>
+                            <div className="mt-2">
+                              {item.selectedVariations && item.selectedVariations.length > 0 ? (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {item.selectedVariations.map((v: ProductVariation, idx: number) => (
+                                    <span key={idx} className="inline-flex items-center px-2 py-0.5 rounded-md bg-gray-100 text-xs font-medium text-gray-700">
+                                      {v.name}: {v.value}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <button 
+                                  onClick={() => openVariationEditor(item)}
+                                  className="inline-flex items-center px-2 py-1 rounded-md bg-amber-50 text-amber-700 text-xs font-medium hover:bg-amber-100 transition-colors"
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-1.5 animate-pulse"></span>
+                                  Select variations
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                         <p className="text-sm sm:text-base font-semibold text-gray-900 whitespace-nowrap">₦{(getItemPrice(item) * item.quantity).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
@@ -231,10 +258,11 @@ export const CartDrawer = () => {
                 </div>
               </div>
               <Button 
-                className="w-full h-14 bg-green-600 hover:bg-green-700 text-white text-lg rounded-xl shadow-lg shadow-green-600/20 transition-transform active:scale-[0.98]" 
+                className={`w-full h-14 text-lg rounded-xl shadow-lg transition-transform active:scale-[0.98] ${hasMissingVariations ? 'bg-gray-400 cursor-not-allowed' : 'bg-green-600 hover:bg-green-700 shadow-green-600/20'}`}
                 onClick={startCheckout}
+                disabled={hasMissingVariations}
               >
-                Checkout via WhatsApp
+                {hasMissingVariations ? 'Select Variations to Checkout' : 'Checkout via WhatsApp'}
               </Button>
             </div>
           )}
