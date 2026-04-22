@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ShoppingCart, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
-import { Product, ProductVariation } from '../types';
+import { Product } from '../types';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from './ui/button';
@@ -22,22 +22,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const { user } = useAuth();
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
-  const [selectedVariations, setSelectedVariations] = useState<ProductVariation[]>([]);
-
-  const productImages = product.images && product.images.length > 0 
+  const productImages = product.images && product.images.length > 0
     ? product.images
     : [product.imageUrl];
 
-  const isAvailable = product.hasOwnProperty('isAvailable') 
-    ? product.isAvailable 
+  const isAvailable = product.hasOwnProperty('isAvailable')
+    ? product.isAvailable
     : product.stock > 0;
-
-  useEffect(() => {
-    if (isQuickViewOpen) {
-      setCurrentImageIndex(0);
-      setSelectedVariations([]);
-    }
-  }, [isQuickViewOpen]);
 
   const nextImage = () => setCurrentImageIndex((prev) => (prev + 1) % productImages.length);
   const prevImage = () => setCurrentImageIndex((prev) => (prev - 1 + productImages.length) % productImages.length);
@@ -47,21 +38,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       toast.error('Please sign in to add items to your cart.');
       return;
     }
-    if (product.variations && product.variations.length > 0) {
-      const missingVar = product.variations.find(v => !selectedVariations.find(s => s.name === v.name));
-      if (missingVar) {
-        toast.error(`Please select ${missingVar.name}`);
-        return;
-      }
-    }
-    addToCart(product, selectedVariations);
+    addToCart(product, []);
     setIsQuickViewOpen(false);
-  };
-
-  const updateVariation = (varName: string, varValue: string, priceModifier?: number) => {
-    const newVars = selectedVariations.filter(v => v.name !== varName);
-    newVars.push({ name: varName, value: varValue, priceModifier });
-    setSelectedVariations(newVars);
   };
 
   return (
@@ -159,39 +137,6 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                   {product.description}
                 </p>
               </div>
-              
-              {product.variations && product.variations.length > 0 && (
-                <div className="mb-6 space-y-4">
-                  {product.variations.map((variation) => (
-                    <div key={variation.name} className="space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-gray-900 uppercase tracking-wider">{variation.name}</span>
-                        {!selectedVariations.find(v => v.name === variation.name) && (
-                          <span className="text-[10px] font-medium text-amber-600">Required</span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-3">
-                        {variation.value?.split(',').map((val) => {
-                          const isSelected = selectedVariations.find(v => v.name === variation.name && v.value === val.trim());
-                          return (
-                            <button
-                              key={val.trim()}
-                              onClick={() => updateVariation(variation.name, val.trim(), variation.priceModifier)}
-                              className={`px-5 py-3 rounded-xl text-base font-semibold border-2 transition-all duration-200 ${
-                                isSelected
-                                  ? 'bg-black text-white border-black shadow-lg scale-105'
-                                  : 'bg-white text-gray-700 border-gray-300 hover:border-black hover:shadow-md hover:bg-gray-50'
-                              }`}
-                            >
-                              {val.trim()}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
               
               <div className="mt-auto pt-4 md:pt-8 border-t border-gray-100 pb-4 md:pb-0">
                 <div className="flex items-center justify-between mb-4 md:mb-6">

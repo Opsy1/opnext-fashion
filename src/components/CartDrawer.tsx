@@ -189,12 +189,12 @@ export const CartDrawer = () => {
                                   ))}
                                 </div>
                               ) : (
-                                <button 
+                                <button
                                   onClick={() => openVariationEditor(item)}
-                                  className="inline-flex items-center px-2 py-1 rounded-md bg-amber-50 text-amber-700 text-xs font-medium hover:bg-amber-100 transition-colors"
+                                  className="inline-flex items-center px-3 py-2 rounded-lg bg-amber-500 text-white text-sm font-semibold hover:bg-amber-600 transition-colors shadow-sm"
                                 >
-                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-1.5 animate-pulse"></span>
-                                  Select variations
+                                  <span className="w-2 h-2 rounded-full bg-white mr-2 animate-pulse"></span>
+                                  Select Variations
                                 </button>
                               )}
                             </div>
@@ -270,15 +270,15 @@ export const CartDrawer = () => {
       </Sheet>
 
       <Dialog open={!!editingVariationsFor} onOpenChange={(open) => !open && setEditingVariationsFor(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg w-[95vw]">
           <DialogHeader>
             <DialogTitle>Select Variations</DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 py-4">
+          <div className="space-y-6 py-6">
             {items.find(i => i.product.id === editingVariationsFor)?.product.variations?.map((variation: ProductVariation, idx: number) => (
-              <div key={idx} className="space-y-2">
-                <Label className="text-sm font-medium">{variation.name}</Label>
-                <div className="flex flex-wrap gap-3">
+              <div key={idx} className="space-y-4">
+                <Label className="text-base font-semibold text-gray-900">{variation.name}</Label>
+                <div className="flex flex-wrap gap-4">
                   {variation.value?.split(',').map((val: string) => (
                     <button
                       key={val.trim()}
@@ -292,9 +292,9 @@ export const CartDrawer = () => {
                         }
                         setTempVariations(newVariations);
                       }}
-                      className={`px-5 py-3 rounded-xl text-base font-semibold border-2 transition-all duration-200 ${
+                      className={`px-6 py-4 rounded-xl text-lg font-semibold border-2 transition-all duration-200 min-w-[80px] ${
                         tempVariations.find(v => v.name === variation.name && v.value === val.trim())
-                          ? 'bg-black text-white border-black shadow-lg'
+                          ? 'bg-black text-white border-black shadow-lg scale-105'
                           : 'bg-white text-gray-700 border-gray-300 hover:border-black hover:shadow-md hover:bg-gray-50'
                       }`}
                     >
