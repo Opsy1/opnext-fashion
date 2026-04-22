@@ -38,23 +38,23 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setItems(prev => {
       const variationKey = JSON.stringify(variations || []);
       const existing = prev.find(item => 
-        item.id === product.id && 
+        item.product.id === product.id && 
         JSON.stringify(item.selectedVariations || []) === variationKey
       );
       if (existing) {
         return prev.map(item => 
-          item.id === product.id && JSON.stringify(item.selectedVariations || []) === variationKey
+          item.product.id === product.id && JSON.stringify(item.selectedVariations || []) === variationKey
             ? { ...item, quantity: item.quantity + 1 }
             : item
         );
       }
-      return [...prev, { ...product, quantity: 1, selectedVariations: variations || [] }];
+      return [...prev, { product, quantity: 1, selectedVariations: variations || [] }];
     });
     setIsCartOpen(true);
   };
 
   const removeFromCart = (productId: string) => {
-    setItems(prev => prev.filter(item => item.id !== productId));
+    setItems(prev => prev.filter(item => item.product.id !== productId));
   };
 
   const updateQuantity = (productId: string, quantity: number) => {
@@ -63,13 +63,13 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
     setItems(prev => prev.map(item => 
-      item.id === productId ? { ...item, quantity } : item
+      item.product.id === productId ? { ...item, quantity } : item
     ));
   };
 
   const updateVariations = (productId: string, variations: ProductVariation[]) => {
     setItems(prev => prev.map(item => 
-      item.id === productId ? { ...item, selectedVariations: variations } : item
+      item.product.id === productId ? { ...item, selectedVariations: variations } : item
     ));
   };
 
@@ -78,7 +78,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const total = items.reduce((sum, item) => {
-    let itemPrice = item.price;
+    let itemPrice = item.product.price;
     if (item.selectedVariations) {
       item.selectedVariations.forEach(v => {
         if (v.priceModifier) {

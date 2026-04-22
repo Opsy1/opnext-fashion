@@ -24,7 +24,7 @@ import { toast } from 'sonner';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Link, useNavigate } from 'react-router-dom';
-import { ProductVariation } from '../types';
+import { ProductVariation, CartItem } from '../types';
 
 export const CartDrawer = () => {
   const { items, isCartOpen, setIsCartOpen, updateQuantity, updateVariations, removeFromCart, total, clearCart } = useCart();
@@ -36,9 +36,9 @@ export const CartDrawer = () => {
   const [tempVariations, setTempVariations] = useState<ProductVariation[]>([]);
   const navigate = useNavigate();
 
-  const openVariationEditor = (item: any) => {
+  const openVariationEditor = (item: CartItem) => {
     setTempVariations(item.selectedVariations || []);
-    setEditingVariationsFor(item.id);
+    setEditingVariationsFor(item.product.id);
   };
 
   const saveVariations = () => {
@@ -48,8 +48,8 @@ export const CartDrawer = () => {
     }
   };
 
-  const getItemPrice = (item: any) => {
-    let itemPrice = item.price;
+  const getItemPrice = (item: CartItem) => {
+    let itemPrice = item.product.price;
     if (item.selectedVariations) {
       item.selectedVariations.forEach((v: ProductVariation) => {
         if (v.priceModifier) {
@@ -67,7 +67,7 @@ export const CartDrawer = () => {
     let cartText = `*New Order Request*\n\n`;
     items.forEach(item => {
       let itemPrice = getItemPrice(item);
-      cartText += `• ${item.name} (x${item.quantity}) - ₦${(itemPrice * item.quantity).toFixed(2)}\n`;
+      cartText += `• ${item.product.name} (x${item.quantity}) - ₦${(itemPrice * item.quantity).toFixed(2)}\n`;
       if (item.selectedVariations && item.selectedVariations.length > 0) {
         const varText = item.selectedVariations.map((v: ProductVariation) => `${v.name}: ${v.value}`).join(', ');
         cartText += `  Variations: ${varText}\n`;
@@ -148,11 +148,11 @@ export const CartDrawer = () => {
             ) : (
               <div className="space-y-6">
                 {items.map((item) => (
-                  <div key={item.id} className="flex space-x-4 bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+                  <div key={item.product.id} className="flex space-x-4 bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
                     <div className="h-20 w-16 sm:h-24 sm:w-20 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0">
                       <img 
-                        src={item.imageUrl} 
-                        alt={item.name} 
+                        src={item.product.imageUrl} 
+                        alt={item.product.name} 
                         className="h-full w-full object-cover"
                         referrerPolicy="no-referrer"
                       />
@@ -160,9 +160,9 @@ export const CartDrawer = () => {
                     <div className="flex-1 flex flex-col justify-between py-1">
                       <div className="flex justify-between items-start">
                         <div className="pr-2">
-                          <h4 className="text-sm sm:text-base font-semibold text-gray-900 line-clamp-1">{item.name}</h4>
-                          <p className="text-xs sm:text-sm text-gray-500 mt-0.5 uppercase tracking-wider">{item.category}</p>
-                          {item.variations && item.variations.length > 0 && (
+                          <h4 className="text-sm sm:text-base font-semibold text-gray-900 line-clamp-1">{item.product.name}</h4>
+                          <p className="text-xs sm:text-sm text-gray-500 mt-0.5 uppercase tracking-wider">{item.product.category}</p>
+                          {item.product.variations && item.product.variations.length > 0 && (
                             <button 
                               onClick={() => openVariationEditor(item)}
                               className="text-xs text-blue-600 underline mt-1 hover:text-blue-800 text-left"
@@ -182,7 +182,7 @@ export const CartDrawer = () => {
                             variant="ghost" 
                             size="icon" 
                             className="h-7 w-7 text-gray-500 hover:text-black rounded-r-none"
-                            onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                            onClick={() => updateQuantity(item.product.id, item.quantity - 1)}
                           >
                             <Minus className="h-3 w-3" />
                           </Button>
@@ -193,7 +193,7 @@ export const CartDrawer = () => {
                             variant="ghost" 
                             size="icon" 
                             className="h-7 w-7 text-gray-500 hover:text-black rounded-l-none"
-                            onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                            onClick={() => updateQuantity(item.product.id, item.quantity + 1)}
                           >
                             <Plus className="h-3 w-3" />
                           </Button>
@@ -202,7 +202,7 @@ export const CartDrawer = () => {
                           variant="ghost" 
                           size="icon" 
                           className="h-7 w-7 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-full"
-                          onClick={() => removeFromCart(item.id)}
+                          onClick={() => removeFromCart(item.product.id)}
                         >
                           <Trash2 className="h-3 w-3" />
                         </Button>
@@ -247,11 +247,11 @@ export const CartDrawer = () => {
             <DialogTitle>Select Variations</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
-            {items.find(i => i.id === editingVariationsFor)?.variations?.map((variation, idx) => (
+            {items.find(i => i.product.id === editingVariationsFor)?.product.variations?.map((variation: ProductVariation, idx: number) => (
               <div key={idx} className="space-y-2">
                 <Label className="text-sm font-medium">{variation.name}</Label>
                 <div className="flex flex-wrap gap-2">
-                  {variation.value.split(',').map((val) => (
+                  {variation.value.split(',').map((val: string) => (
                     <button
                       key={val.trim()}
                       onClick={() => {
