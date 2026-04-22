@@ -166,7 +166,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                     <div key={variation.name} className="space-y-2">
                       <span className="text-xs font-semibold text-gray-700 uppercase tracking-wider">{variation.name}</span>
                       <div className="flex flex-wrap gap-2">
-                        {variation.value.split(',').map((val) => (
+                        {variation.value?.split(',').map((val) => (
                           <button
                             key={val.trim()}
                             onClick={() => updateVariation(variation.name, val.trim(), variation.priceModifier)}

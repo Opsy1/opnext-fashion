@@ -251,7 +251,7 @@ export const CartDrawer = () => {
               <div key={idx} className="space-y-2">
                 <Label className="text-sm font-medium">{variation.name}</Label>
                 <div className="flex flex-wrap gap-2">
-                  {variation.value.split(',').map((val: string) => (
+                  {variation.value?.split(',').map((val: string) => (
                     <button
                       key={val.trim()}
                       onClick={() => {
