@@ -24,28 +24,58 @@ import { toast } from 'sonner';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Link, useNavigate } from 'react-router-dom';
+import { ProductVariation } from '../types';
 
 export const CartDrawer = () => {
-  const { items, isCartOpen, setIsCartOpen, updateQuantity, removeFromCart, total, clearCart } = useCart();
+  const { items, isCartOpen, setIsCartOpen, updateQuantity, updateVariations, removeFromCart, total, clearCart } = useCart();
   const { user } = useAuth();
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isSuccessOpen, setIsSuccessOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [editingVariationsFor, setEditingVariationsFor] = useState<string | null>(null);
+  const [tempVariations, setTempVariations] = useState<ProductVariation[]>([]);
   const navigate = useNavigate();
+
+  const openVariationEditor = (item: any) => {
+    setTempVariations(item.selectedVariations || []);
+    setEditingVariationsFor(item.id);
+  };
+
+  const saveVariations = () => {
+    if (editingVariationsFor) {
+      updateVariations(editingVariationsFor, tempVariations);
+      setEditingVariationsFor(null);
+    }
+  };
+
+  const getItemPrice = (item: any) => {
+    let itemPrice = item.price;
+    if (item.selectedVariations) {
+      item.selectedVariations.forEach((v: ProductVariation) => {
+        if (v.priceModifier) {
+          itemPrice += v.priceModifier;
+        }
+      });
+    }
+    return itemPrice;
+  };
 
   const startCheckout = async () => {
     if (items.length === 0) return;
     setIsCartOpen(false);
     
-    // Format cart text for WhatsApp
     let cartText = `*New Order Request*\n\n`;
     items.forEach(item => {
-      cartText += `• ${item.name} (x${item.quantity}) - ₦${(item.price * item.quantity).toFixed(2)}\n`;
+      let itemPrice = getItemPrice(item);
+      cartText += `• ${item.name} (x${item.quantity}) - ₦${(itemPrice * item.quantity).toFixed(2)}\n`;
+      if (item.selectedVariations && item.selectedVariations.length > 0) {
+        const varText = item.selectedVariations.map((v: ProductVariation) => `${v.name}: ${v.value}`).join(', ');
+        cartText += `  Variations: ${varText}\n`;
+      }
     });
     cartText += `\n*Subtotal:* ₦${total.toFixed(2)}`;
     
-    // Ensure you use international format. We use a placeholder here but it can be replaced with real number.
-    const sellerPhoneNumber = '+2347069214993'; // Replace with the real seller's WhatsApp number
+    const sellerPhoneNumber = '+2347069214993';
     const encodedText = encodeURIComponent(cartText);
     const whatsappUrl = `https://wa.me/${sellerPhoneNumber}?text=${encodedText}`;
     
@@ -118,8 +148,8 @@ export const CartDrawer = () => {
             ) : (
               <div className="space-y-6">
                 {items.map((item) => (
-                  <div key={item.id} className="flex space-x-5 bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
-                    <div className="h-24 w-20 sm:w-24 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0">
+                  <div key={item.id} className="flex space-x-4 bg-white p-4 rounded-2xl border border-gray-100 shadow-sm">
+                    <div className="h-20 w-16 sm:h-24 sm:w-20 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0">
                       <img 
                         src={item.imageUrl} 
                         alt={item.name} 
@@ -129,30 +159,40 @@ export const CartDrawer = () => {
                     </div>
                     <div className="flex-1 flex flex-col justify-between py-1">
                       <div className="flex justify-between items-start">
-                        <div className="pr-4">
-                          <h4 className="text-base font-semibold text-gray-900 line-clamp-1">{item.name}</h4>
-                          <p className="text-sm text-gray-500 mt-1 uppercase tracking-wider text-xs">{item.category}</p>
+                        <div className="pr-2">
+                          <h4 className="text-sm sm:text-base font-semibold text-gray-900 line-clamp-1">{item.name}</h4>
+                          <p className="text-xs sm:text-sm text-gray-500 mt-0.5 uppercase tracking-wider">{item.category}</p>
+                          {item.variations && item.variations.length > 0 && (
+                            <button 
+                              onClick={() => openVariationEditor(item)}
+                              className="text-xs text-blue-600 underline mt-1 hover:text-blue-800 text-left"
+                            >
+                              {item.selectedVariations && item.selectedVariations.length > 0
+                                ? item.selectedVariations.map((v: ProductVariation) => v.value).join(', ')
+                                : 'Select variations'}
+                            </button>
+                          )}
                         </div>
-                        <p className="text-base font-semibold text-gray-900 whitespace-nowrap">₦{(item.price * item.quantity).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
+                        <p className="text-sm sm:text-base font-semibold text-gray-900 whitespace-nowrap">₦{(getItemPrice(item) * item.quantity).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>
                       </div>
                       
-                      <div className="flex items-center justify-between mt-4">
+                      <div className="flex items-center justify-between mt-3">
                         <div className="flex items-center bg-gray-50 border border-gray-200 rounded-lg">
                           <Button 
                             variant="ghost" 
                             size="icon" 
-                            className="h-8 w-8 text-gray-500 hover:text-black rounded-r-none"
+                            className="h-7 w-7 text-gray-500 hover:text-black rounded-r-none"
                             onClick={() => updateQuantity(item.id, item.quantity - 1)}
                           >
                             <Minus className="h-3 w-3" />
                           </Button>
-                          <span className="w-8 flex items-center justify-center text-sm font-medium text-gray-900 select-none">
+                          <span className="w-6 sm:w-8 flex items-center justify-center text-sm font-medium text-gray-900 select-none">
                             {item.quantity}
                           </span>
                           <Button 
                             variant="ghost" 
                             size="icon" 
-                            className="h-8 w-8 text-gray-500 hover:text-black rounded-l-none"
+                            className="h-7 w-7 text-gray-500 hover:text-black rounded-l-none"
                             onClick={() => updateQuantity(item.id, item.quantity + 1)}
                           >
                             <Plus className="h-3 w-3" />
@@ -161,10 +201,10 @@ export const CartDrawer = () => {
                         <Button 
                           variant="ghost" 
                           size="icon" 
-                          className="h-8 w-8 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-full"
+                          className="h-7 w-7 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-full"
                           onClick={() => removeFromCart(item.id)}
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-3 w-3" />
                         </Button>
                       </div>
                     </div>
@@ -200,6 +240,49 @@ export const CartDrawer = () => {
           )}
         </SheetContent>
       </Sheet>
+
+      <Dialog open={!!editingVariationsFor} onOpenChange={(open) => !open && setEditingVariationsFor(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Select Variations</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            {items.find(i => i.id === editingVariationsFor)?.variations?.map((variation, idx) => (
+              <div key={idx} className="space-y-2">
+                <Label className="text-sm font-medium">{variation.name}</Label>
+                <div className="flex flex-wrap gap-2">
+                  {variation.value.split(',').map((val) => (
+                    <button
+                      key={val.trim()}
+                      onClick={() => {
+                        const newVariations = [...tempVariations];
+                        const existingIdx = newVariations.findIndex(v => v.name === variation.name);
+                        if (existingIdx >= 0) {
+                          newVariations[existingIdx] = { name: variation.name, value: val.trim(), priceModifier: variation.priceModifier };
+                        } else {
+                          newVariations.push({ name: variation.name, value: val.trim(), priceModifier: variation.priceModifier });
+                        }
+                        setTempVariations(newVariations);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-sm border ${
+                        tempVariations.find(v => v.name === variation.name && v.value === val.trim())
+                          ? 'bg-black text-white border-black'
+                          : 'bg-white text-gray-700 border-gray-200 hover:border-gray-300'
+                      }`}
+                    >
+                      {val.trim()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingVariationsFor(null)}>Cancel</Button>
+            <Button onClick={saveVariations}>Save</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 };

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ShoppingCart, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
-import { Product } from '../types';
+import { Product, ProductVariation } from '../types';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from './ui/button';
@@ -22,9 +22,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const { user } = useAuth();
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
+  const [selectedVariations, setSelectedVariations] = useState<ProductVariation[]>([]);
 
-  // Fix doubling image: admin saves first image in both imageUrl and images[0].
-  // If product.images exist and isn't empty, use it. Otherwise fallback to imageUrl.
   const productImages = product.images && product.images.length > 0 
     ? product.images
     : [product.imageUrl];
@@ -36,6 +35,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   useEffect(() => {
     if (isQuickViewOpen) {
       setCurrentImageIndex(0);
+      setSelectedVariations([]);
     }
   }, [isQuickViewOpen]);
 
@@ -47,8 +47,21 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       toast.error('Please sign in to add items to your cart.');
       return;
     }
-    addToCart(product);
+    if (product.variations && product.variations.length > 0) {
+      const missingVar = product.variations.find(v => !selectedVariations.find(s => s.name === v.name));
+      if (missingVar) {
+        toast.error(`Please select ${missingVar.name}`);
+        return;
+      }
+    }
+    addToCart(product, selectedVariations);
     setIsQuickViewOpen(false);
+  };
+
+  const updateVariation = (varName: string, varValue: string, priceModifier?: number) => {
+    const newVars = selectedVariations.filter(v => v.name !== varName);
+    newVars.push({ name: varName, value: varValue, priceModifier });
+    setSelectedVariations(newVars);
   };
 
   return (
@@ -146,6 +159,31 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                   {product.description}
                 </p>
               </div>
+              
+              {product.variations && product.variations.length > 0 && (
+                <div className="mb-6 space-y-3">
+                  {product.variations.map((variation) => (
+                    <div key={variation.name} className="space-y-2">
+                      <span className="text-xs font-semibold text-gray-700 uppercase tracking-wider">{variation.name}</span>
+                      <div className="flex flex-wrap gap-2">
+                        {variation.value.split(',').map((val) => (
+                          <button
+                            key={val.trim()}
+                            onClick={() => updateVariation(variation.name, val.trim(), variation.priceModifier)}
+                            className={`px-3 py-1.5 rounded-lg text-sm border transition-colors ${
+                              selectedVariations.find(v => v.name === variation.name && v.value === val.trim())
+                                ? 'bg-black text-white border-black'
+                                : 'bg-white text-gray-700 border-gray-200 hover:border-gray-300'
+                            }`}
+                          >
+                            {val.trim()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               
               <div className="mt-auto pt-4 md:pt-8 border-t border-gray-100 pb-4 md:pb-0">
                 <div className="flex items-center justify-between mb-4 md:mb-6">

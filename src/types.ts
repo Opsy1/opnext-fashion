@@ -1,3 +1,9 @@
+export interface ProductVariation {
+  name: string;
+  value: string;
+  priceModifier?: number;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -9,4 +15,11 @@ export interface Product {
   stock: number;
   isAvailable?: boolean;
   createdAt?: number;
+  variations?: ProductVariation[];
+}
+
+export interface CartItem {
+  product: Product;
+  quantity: number;
+  selectedVariations?: ProductVariation[];
 }

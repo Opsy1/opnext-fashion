@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { collection, getDocs, addDoc, deleteDoc, doc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
-import { Product } from '../types';
+import { Product, ProductVariation } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { Navigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
@@ -29,7 +29,8 @@ export const Admin = () => {
     imageUrl: '',
     images: [] as string[],
     category: '',
-    isAvailable: true
+    isAvailable: true,
+    variations: [] as ProductVariation[]
   });
 
   useEffect(() => {
@@ -109,7 +110,8 @@ export const Admin = () => {
         category: formData.category,
         stock: formData.isAvailable ? 1 : 0,
         isAvailable: formData.isAvailable,
-        createdAt: editingProduct ? (editingProduct.createdAt || Date.now()) : Date.now()
+        createdAt: editingProduct ? (editingProduct.createdAt || Date.now()) : Date.now(),
+        variations: formData.variations
       };
 
       if (editingProduct) {
@@ -151,7 +153,8 @@ export const Admin = () => {
       imageUrl: product.imageUrl,
       images: product.images || [],
       category: product.category,
-       isAvailable: product.isAvailable ?? product.stock > 0
+      isAvailable: product.isAvailable ?? product.stock > 0,
+      variations: product.variations || []
     });
     setIsDialogOpen(true);
   };
@@ -165,7 +168,8 @@ export const Admin = () => {
       imageUrl: '',
       images: [],
       category: '',
-      isAvailable: true
+      isAvailable: true,
+      variations: []
     });
     setImageFiles([]);
   };
@@ -295,6 +299,57 @@ export const Admin = () => {
                     <div className="space-y-2">
                       <Label htmlFor="category" className="text-sm font-semibold text-gray-700">Category</Label>
                       <Input id="category" name="category" value={formData.category} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="e.g. Accessories" />
+                    </div>
+                    <div className="space-y-2">
+                      <Label className="text-sm font-semibold text-gray-700">Variations (optional)</Label>
+                      <p className="text-xs text-gray-500">Format: Size:S,M,L,XL or Color:Red,Blue,Green</p>
+                      {formData.variations.map((v, idx) => (
+                        <div key={idx} className="flex gap-2 items-center">
+                          <Input 
+                            placeholder="Name (e.g. Size)" 
+                            value={v.name}
+                            onChange={(e) => {
+                              const newVars = [...formData.variations];
+                              newVars[idx].name = e.target.value;
+                              setFormData({...formData, variations: newVars});
+                            }}
+                            className="h-10 rounded-lg"
+                          />
+                          <Input 
+                            placeholder="Values (comma separated)" 
+                            value={v.value}
+                            onChange={(e) => {
+                              const newVars = [...formData.variations];
+                              newVars[idx].value = e.target.value;
+                              setFormData({...formData, variations: newVars});
+                            }}
+                            className="h-10 rounded-lg flex-1"
+                          />
+                          <Button 
+                            type="button" 
+                            variant="ghost" 
+                            size="icon"
+                            onClick={() => {
+                              const newVars = formData.variations.filter((_, i) => i !== idx);
+                              setFormData({...formData, variations: newVars});
+                            }}
+                            className="h-10 w-10 text-red-500 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      ))}
+                      <Button 
+                        type="button" 
+                        variant="outline" 
+                        size="sm"
+                        onClick={() => {
+                          setFormData({...formData, variations: [...formData.variations, { name: '', value: '' }]});
+                        }}
+                        className="mt-2"
+                      >
+                        <Plus className="h-4 w-4 mr-2" /> Add Variation
+                      </Button>
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="image" className="text-sm font-semibold text-gray-700">Product Images</Label>

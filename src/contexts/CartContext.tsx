@@ -1,15 +1,12 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Product } from '../types';
-
-export interface CartItem extends Product {
-  quantity: number;
-}
+import { Product, CartItem, ProductVariation } from '../types';
 
 interface CartContextType {
   items: CartItem[];
-  addToCart: (product: Product) => void;
+  addToCart: (product: Product, variations?: ProductVariation[]) => void;
   removeFromCart: (productId: string) => void;
   updateQuantity: (productId: string, quantity: number) => void;
+  updateVariations: (productId: string, variations: ProductVariation[]) => void;
   clearCart: () => void;
   total: number;
   isCartOpen: boolean;
@@ -22,7 +19,6 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [items, setItems] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  // Load cart from local storage
   useEffect(() => {
     const savedCart = localStorage.getItem('cart');
     if (savedCart) {
@@ -34,20 +30,25 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Save cart to local storage
   useEffect(() => {
     localStorage.setItem('cart', JSON.stringify(items));
   }, [items]);
 
-  const addToCart = (product: Product) => {
+  const addToCart = (product: Product, variations?: ProductVariation[]) => {
     setItems(prev => {
-      const existing = prev.find(item => item.id === product.id);
+      const variationKey = JSON.stringify(variations || []);
+      const existing = prev.find(item => 
+        item.id === product.id && 
+        JSON.stringify(item.selectedVariations || []) === variationKey
+      );
       if (existing) {
         return prev.map(item => 
-          item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item
+          item.id === product.id && JSON.stringify(item.selectedVariations || []) === variationKey
+            ? { ...item, quantity: item.quantity + 1 }
+            : item
         );
       }
-      return [...prev, { ...product, quantity: 1 }];
+      return [...prev, { ...product, quantity: 1, selectedVariations: variations || [] }];
     });
     setIsCartOpen(true);
   };
@@ -66,15 +67,31 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ));
   };
 
+  const updateVariations = (productId: string, variations: ProductVariation[]) => {
+    setItems(prev => prev.map(item => 
+      item.id === productId ? { ...item, selectedVariations: variations } : item
+    ));
+  };
+
   const clearCart = () => {
     setItems([]);
   };
 
-  const total = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+  const total = items.reduce((sum, item) => {
+    let itemPrice = item.price;
+    if (item.selectedVariations) {
+      item.selectedVariations.forEach(v => {
+        if (v.priceModifier) {
+          itemPrice += v.priceModifier;
+        }
+      });
+    }
+    return sum + (itemPrice * item.quantity);
+  }, 0);
 
   return (
     <CartContext.Provider value={{ 
-      items, addToCart, removeFromCart, updateQuantity, clearCart, total, isCartOpen, setIsCartOpen 
+      items, addToCart, removeFromCart, updateQuantity, updateVariations, clearCart, total, isCartOpen, setIsCartOpen 
     }}>
       {children}
     </CartContext.Provider>
