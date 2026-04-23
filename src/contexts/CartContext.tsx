@@ -4,9 +4,9 @@ import { Product, CartItem, ProductVariation } from '../types';
 interface CartContextType {
   items: CartItem[];
   addToCart: (product: Product, variations?: ProductVariation[]) => void;
-  removeFromCart: (productId: string) => void;
-  updateQuantity: (productId: string, quantity: number) => void;
-  updateVariations: (productId: string, variations: ProductVariation[]) => void;
+  removeFromCart: (cartItemId: string) => void;
+  updateQuantity: (cartItemId: string, quantity: number) => void;
+  updateVariations: (cartItemId: string, variations: ProductVariation[]) => void;
   clearCart: () => void;
   total: number;
   isCartOpen: boolean;
@@ -19,11 +19,28 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [items, setItems] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
+  const createCartItem = (product: Product, variations: ProductVariation[] = []): CartItem => ({
+    id: crypto.randomUUID(),
+    product,
+    quantity: 1,
+    selectedVariations: variations,
+  });
+
   useEffect(() => {
     const savedCart = localStorage.getItem('cart');
     if (savedCart) {
       try {
-        setItems(JSON.parse(savedCart));
+        const parsedCart = JSON.parse(savedCart);
+
+        if (Array.isArray(parsedCart)) {
+          setItems(
+            parsedCart.map((item) => ({
+              ...item,
+              id: item.id || crypto.randomUUID(),
+              selectedVariations: item.selectedVariations || [],
+            }))
+          );
+        }
       } catch (e) {
         console.error('Failed to parse cart', e);
       }
@@ -48,28 +65,28 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
             : item
         );
       }
-      return [...prev, { product, quantity: 1, selectedVariations: variations || [] }];
+      return [...prev, createCartItem(product, variations || [])];
     });
     setIsCartOpen(true);
   };
 
-  const removeFromCart = (productId: string) => {
-    setItems(prev => prev.filter(item => item.product.id !== productId));
+  const removeFromCart = (cartItemId: string) => {
+    setItems(prev => prev.filter(item => item.id !== cartItemId));
   };
 
-  const updateQuantity = (productId: string, quantity: number) => {
+  const updateQuantity = (cartItemId: string, quantity: number) => {
     if (quantity <= 0) {
-      removeFromCart(productId);
+      removeFromCart(cartItemId);
       return;
     }
     setItems(prev => prev.map(item => 
-      item.product.id === productId ? { ...item, quantity } : item
+      item.id === cartItemId ? { ...item, quantity } : item
     ));
   };
 
-  const updateVariations = (productId: string, variations: ProductVariation[]) => {
+  const updateVariations = (cartItemId: string, variations: ProductVariation[]) => {
     setItems(prev => prev.map(item => 
-      item.product.id === productId ? { ...item, selectedVariations: variations } : item
+      item.id === cartItemId ? { ...item, selectedVariations: variations } : item
     ));
   };
 

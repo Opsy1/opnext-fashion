@@ -302,29 +302,35 @@ export const Admin = () => {
                     </div>
                     <div className="space-y-2">
                       <Label className="text-sm font-semibold text-gray-700">Variations (optional)</Label>
-                      <p className="text-xs text-gray-500">Format: Size:S,M,L,XL or Color:Red,Blue,Green</p>
+                      <p className="text-xs text-gray-500">Add the variation name and the available options. Example: Size with values S, M, L, XL.</p>
                       {formData.variations.map((v, idx) => (
-                        <div key={idx} className="flex gap-2 items-center">
-                          <Input 
-                            placeholder="Name (e.g. Size)" 
-                            value={v.name}
-                            onChange={(e) => {
-                              const newVars = [...formData.variations];
-                              newVars[idx].name = e.target.value;
-                              setFormData({...formData, variations: newVars});
-                            }}
-                            className="h-10 rounded-lg"
-                          />
-                          <Input 
-                            placeholder="Values (comma separated)" 
-                            value={v.value}
-                            onChange={(e) => {
-                              const newVars = [...formData.variations];
-                              newVars[idx].value = e.target.value;
-                              setFormData({...formData, variations: newVars});
-                            }}
-                            className="h-10 rounded-lg flex-1"
-                          />
+                        <div key={idx} className="grid grid-cols-1 gap-3 rounded-2xl border border-gray-200 bg-white p-3 sm:grid-cols-[minmax(150px,0.9fr)_minmax(0,1.8fr)_auto] sm:items-end">
+                          <div className="space-y-2 min-w-0">
+                            <Label className="text-xs font-semibold uppercase tracking-wide text-gray-500">Variation name</Label>
+                            <Input 
+                              placeholder="e.g. Size" 
+                              value={v.name}
+                              onChange={(e) => {
+                                const newVars = [...formData.variations];
+                                newVars[idx].name = e.target.value;
+                                setFormData({...formData, variations: newVars});
+                              }}
+                              className="h-11 rounded-xl min-w-0"
+                            />
+                          </div>
+                          <div className="space-y-2 min-w-0">
+                            <Label className="text-xs font-semibold uppercase tracking-wide text-gray-500">Variation options</Label>
+                            <Input 
+                              placeholder="e.g. S, M, L, XL" 
+                              value={v.value}
+                              onChange={(e) => {
+                                const newVars = [...formData.variations];
+                                newVars[idx].value = e.target.value;
+                                setFormData({...formData, variations: newVars});
+                              }}
+                              className="h-11 rounded-xl min-w-0"
+                            />
+                          </div>
                           <Button 
                             type="button" 
                             variant="ghost" 
@@ -333,7 +339,7 @@ export const Admin = () => {
                               const newVars = formData.variations.filter((_, i) => i !== idx);
                               setFormData({...formData, variations: newVars});
                             }}
-                            className="h-10 w-10 text-red-500 hover:bg-red-50"
+                            className="h-11 w-11 text-red-500 hover:bg-red-50 sm:self-end"
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>

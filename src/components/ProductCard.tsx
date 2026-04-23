@@ -38,7 +38,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       toast.error('Please sign in to add items to your cart.');
       return;
     }
+
     addToCart(product, []);
+    if (product.variations && product.variations.length > 0) {
+      toast.success('Added to cart. Select the product variation in your cart before checkout.');
+    } else {
+      toast.success('Added to cart.');
+    }
     setIsQuickViewOpen(false);
   };
 
