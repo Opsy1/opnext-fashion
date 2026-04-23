@@ -107,6 +107,17 @@ export const CartDrawer = () => {
         const variationText = item.selectedVariations.map((variation) => `${variation.name}: ${variation.value}`).join(', ');
         cartText += `  Variations: ${variationText}\n`;
       }
+
+      if (item.product.imageUrl) {
+        cartText += `  Image: ${item.product.imageUrl}\n`;
+      }
+
+      if (item.product.images && item.product.images.length > 1) {
+        const extraImages = item.product.images.filter((imageUrl) => imageUrl !== item.product.imageUrl);
+        if (extraImages.length > 0) {
+          cartText += `  More Images: ${extraImages.join(', ')}\n`;
+        }
+      }
     });
 
     cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

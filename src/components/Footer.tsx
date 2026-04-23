@@ -25,7 +25,7 @@ export function Footer() {
               <div className="bg-black text-white p-2 rounded-lg group-hover:bg-gray-800 transition-colors">
                 <ShoppingBag className="h-5 w-5" />
               </div>
-              <span className="font-bold text-xl tracking-tight">Opnext Fashion</span>
+              <span className="font-bold text-xl tracking-tight">Top Men Fashion</span>
             </Link>
             <p className="text-gray-500 text-sm leading-relaxed mb-6">
               Curated fashion for the modern individual. We bring you the best styles, premium quality, and effortless elegance.
@@ -121,7 +121,7 @@ export function Footer() {
 
         <div className="pt-8 border-t border-gray-100 flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="text-xs text-gray-400">
-            &copy; {new Date().getFullYear()} Opnext Fashion. All rights reserved.
+            &copy; {new Date().getFullYear()} Top Men Fashion. All rights reserved.
           </p>
           <div className="flex gap-4 text-xs text-gray-400">
             <Link to="#" className="hover:text-gray-900 transition-colors">Privacy Policy</Link>
