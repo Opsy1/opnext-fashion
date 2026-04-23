@@ -21,6 +21,9 @@ import {
   DialogTitle,
 } from "./ui/dialog";
 
+const NAIRA_SYMBOL = '\u20A6';
+const BULLET_SYMBOL = '\u2022';
+
 export const CartDrawer = () => {
   const { items, isCartOpen, setIsCartOpen, updateQuantity, updateVariations, removeFromCart, total } = useCart();
   const { user } = useAuth();
@@ -98,7 +101,7 @@ export const CartDrawer = () => {
     let cartText = `*New Order Request*\n\n`;
     items.forEach((item) => {
       const itemPrice = getItemPrice(item);
-      cartText += `â€¢ ${item.product.name} (x${item.quantity}) - â‚¦${(itemPrice * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+      cartText += `${BULLET_SYMBOL} ${item.product.name} (x${item.quantity}) - ${NAIRA_SYMBOL}${(itemPrice * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
 
       if (item.selectedVariations && item.selectedVariations.length > 0) {
         const variationText = item.selectedVariations.map((variation) => `${variation.name}: ${variation.value}`).join(', ');
@@ -106,7 +109,7 @@ export const CartDrawer = () => {
       }
     });
 
-    cartText += `\n*Subtotal:* â‚¦${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
     const sellerPhoneNumber = '+2347069214993';
     const encodedText = encodeURIComponent(cartText);
@@ -225,7 +228,7 @@ export const CartDrawer = () => {
                             )}
                           </div>
                           <p className="text-sm sm:text-base font-semibold text-gray-900 whitespace-nowrap">
-                            â‚¦{(getItemPrice(item) * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            {NAIRA_SYMBOL}{(getItemPrice(item) * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </p>
                         </div>
 
@@ -273,7 +276,7 @@ export const CartDrawer = () => {
               <div className="space-y-3 mb-6 font-medium text-sm text-gray-600">
                 <div className="flex justify-between">
                   <span>Subtotal</span>
-                  <span>â‚¦{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span>{NAIRA_SYMBOL}{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
                 <div className="flex justify-between text-gray-500">
                   <span>Shipping</span>
@@ -281,7 +284,7 @@ export const CartDrawer = () => {
                 </div>
                 <div className="flex justify-between text-xl font-bold text-gray-900 pt-3 border-t border-gray-100 mt-3 border-dashed">
                   <span>Total Option</span>
-                  <span>â‚¦{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span>{NAIRA_SYMBOL}{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               </div>
 
