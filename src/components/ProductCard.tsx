@@ -56,11 +56,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           nativeButton={false}
           render={<div className="aspect-[4/5] relative overflow-hidden bg-gray-50 flex items-center justify-center cursor-pointer" />}
         >
-            <img 
+              <img 
               src={product.imageUrl} 
               alt={product.name} 
-              className="object-cover w-full h-full transition-transform duration-700 ease-out group-hover:scale-105"
+              className="object-cover w-full h-full transition-transform duration-700 ease-out group-hover:scale-105 cursor-pointer"
               referrerPolicy="no-referrer"
+              onClick={(e) => {
+                e.stopPropagation();
+                window.open(`/view-image?url=${encodeURIComponent(product.imageUrl)}`, '_blank');
+              }}
             />
             
             {/* Badges Overlays */}
@@ -87,16 +91,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 className="flex w-full h-full transition-transform duration-500 ease-in-out md:absolute md:inset-0"
                 style={{ transform: `translateX(-${currentImageIndex * 100}%)` }}
               >
-                {productImages.map((src, index) => (
-                  <div key={index} className="w-full h-full flex-shrink-0 relative flex items-center justify-center p-4">
-                    <img 
-                      src={src} 
-                      alt={`${product.name} - view ${index + 1}`} 
-                      className="object-contain w-full h-full absolute inset-0 mix-blend-multiply transition-transform duration-700 ease-out hover:scale-110 hover:z-10"
-                      referrerPolicy="no-referrer"
-                    />
-                  </div>
-                ))}
+                 {productImages.map((src, index) => (
+                   <div key={index} className="w-full h-full flex-shrink-0 relative flex items-center justify-center p-4">
+                     <img 
+                       src={src} 
+                       alt={`${product.name} - view ${index + 1}`} 
+                       className="object-contain w-full h-full absolute inset-0 mix-blend-multiply transition-transform duration-700 ease-out hover:scale-110 hover:z-10 cursor-pointer"
+                       referrerPolicy="no-referrer"
+                       onClick={(e) => {
+                         e.stopPropagation();
+                         window.open(`/view-image?url=${encodeURIComponent(src)}`, '_blank');
+                       }}
+                     />
+                   </div>
+                 ))}
               </div>
               
               {/* Gallery Controls (only if multiple images) */}

@@ -20,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
+import { getWebsiteImageUrl } from '../lib/utils';
 
 const NAIRA_SYMBOL = '\u20A6';
 const BULLET_SYMBOL = '\u2022';
@@ -109,13 +110,15 @@ export const CartDrawer = () => {
       }
 
       if (item.product.imageUrl) {
-        cartText += `  Image: ${item.product.imageUrl}\n`;
+        const shortenedImageUrl = getWebsiteImageUrl(item.product.imageUrl);
+        cartText += `  Image: ${shortenedImageUrl}\n`;
       }
 
       if (item.product.images && item.product.images.length > 1) {
         const extraImages = item.product.images.filter((imageUrl) => imageUrl !== item.product.imageUrl);
         if (extraImages.length > 0) {
-          cartText += `  More Images: ${extraImages.join(', ')}\n`;
+          const shortenedExtraImages = extraImages.map(url => getWebsiteImageUrl(url));
+          cartText += `  More Images: ${shortenedExtraImages.join(', ')}\n`;
         }
       }
     });
@@ -189,14 +192,14 @@ export const CartDrawer = () => {
                         hasMissingItemVariations ? 'border-amber-200 bg-amber-50/40' : 'border-gray-100 bg-white'
                       }`}
                     >
-                      <div className="h-20 w-16 sm:h-24 sm:w-20 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0">
-                        <img
-                          src={item.product.imageUrl}
-                          alt={item.product.name}
-                          className="h-full w-full object-cover"
-                          referrerPolicy="no-referrer"
-                        />
-                      </div>
+                       <div className="h-20 w-16 sm:h-24 sm:w-20 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0 cursor-pointer" onClick={() => window.open(`/view-image?url=${encodeURIComponent(item.product.imageUrl)}`, '_blank')}>
+                         <img
+                           src={item.product.imageUrl}
+                           alt={item.product.name}
+                           className="h-full w-full object-cover"
+                           referrerPolicy="no-referrer"
+                         />
+                       </div>
                       <div className="flex-1 flex flex-col justify-between py-1">
                         <div className="flex justify-between items-start">
                           <div className="pr-2">

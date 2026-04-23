@@ -442,9 +442,9 @@ export const Admin = () => {
                      <TableRow key={product.id} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors group">
                        <TableCell className="py-4 px-6">
                          <div className="flex items-center gap-4">
-                            <div className="h-14 w-12 shrink-0 rounded-lg overflow-hidden border border-gray-100 bg-white">
-                               <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                            </div>
+                           <div className="h-14 w-12 shrink-0 rounded-lg overflow-hidden border border-gray-100 bg-white cursor-pointer" onClick={() => window.open(`/view-image?url=${encodeURIComponent(product.imageUrl)}`, '_blank')}>
+                                <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                              </div>
                             <div>
                                <p className="font-semibold text-gray-900 text-sm line-clamp-1">{product.name}</p>
                                <p className="text-xs text-gray-500 mt-0.5 line-clamp-1 md:hidden">{product.category}</p>
