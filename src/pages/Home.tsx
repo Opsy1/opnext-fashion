@@ -94,63 +94,8 @@ export const Home = () => {
         } else {
            toast.error(`Failed to load products: ${error?.message || 'Check console'}`);
         }
-        // Fallback dummy data if Firebase is not configured or fails
-        setProducts([
-          {
-            id: '1',
-            name: 'Premium Wireless Headphones',
-            description: 'High-quality noise-canceling wireless headphones with 30-hour battery life.',
-            price: 299.99,
-            imageUrl: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800&q=80',
-            category: 'Electronics',
-            stock: 15
-          },
-          {
-            id: '2',
-            name: 'Minimalist Watch',
-            description: 'Elegant minimalist watch with leather strap and water resistance.',
-            price: 129.50,
-            imageUrl: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800&q=80',
-            category: 'Accessories',
-            stock: 8
-          },
-          {
-            id: '3',
-            name: 'Smart Home Speaker',
-            description: 'Voice-controlled smart speaker with premium sound quality and deep bass.',
-            price: 149.00,
-            imageUrl: 'https://images.unsplash.com/photo-1589003071595-f14d73aa46ab?w=800&q=80',
-            category: 'Electronics',
-            stock: 0
-          },
-          {
-            id: '4',
-            name: 'Leather Weekend Bag',
-            description: 'Handcrafted genuine leather duffel bag perfect for short trips.',
-            price: 245.00,
-            imageUrl: 'https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=800&q=80',
-            category: 'Travel',
-            stock: 3
-          },
-          {
-            id: '5',
-            name: 'Mechanical Keyboard',
-            description: 'Tenkeyless mechanical keyboard with RGB backlighting and tactile switches.',
-            price: 109.99,
-            imageUrl: 'https://images.unsplash.com/photo-1595225476474-87563907a212?w=800&q=80',
-            category: 'Electronics',
-            stock: 22
-          },
-          {
-            id: '6',
-            name: 'Ceramic Coffee Mug',
-            description: 'Artisan hand-thrown ceramic mug. Microwave and dishwasher safe.',
-            price: 24.50,
-            imageUrl: 'https://images.unsplash.com/photo-1514228742587-6b1558fcca3d?w=800&q=80',
-            category: 'Home',
-            stock: 45
-          }
-        ]);
+        // Fallback to empty array if Firebase is not configured or fails
+        setProducts([]);
       } finally {
         setLoading(false);
       }
@@ -345,4 +290,4 @@ export const Home = () => {
       </div>
     </div>
   );
-};;
+};
