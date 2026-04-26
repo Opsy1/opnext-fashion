@@ -6,7 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ProductVariation, CartItem } from '../types';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
-import { getWebsiteImageUrl } from '../lib/utils';
+import { getWebsiteImageUrl, createShortImageLink } from '../lib/utils';
 import {
   Sheet,
   SheetContent,
@@ -84,54 +84,66 @@ export const CartDrawer = () => {
     return itemPrice;
   };
 
-  const startCheckout = () => {
-    if (items.length === 0) return;
+    const startCheckout = () => {
+     if (items.length === 0) return;
 
-    if (itemsMissingVariations.length > 0) {
-      const firstItemMissingVariations = itemsMissingVariations[0];
-      const missingVariationNames = getMissingVariationNames(firstItemMissingVariations);
+     if (itemsMissingVariations.length > 0) {
+       const firstItemMissingVariations = itemsMissingVariations[0];
+       const missingVariationNames = getMissingVariationNames(firstItemMissingVariations);
 
-      toast.error(
-        `${firstItemMissingVariations.product.name} requires ${missingVariationNames.join(', ')}. Please select the variation in your cart.`
-      );
-      openVariationEditor(firstItemMissingVariations);
-      return;
-    }
+       toast.error(
+         `${firstItemMissingVariations.product.name} requires ${missingVariationNames.join(', ')}. Please select the variation in your cart.`
+       );
+       openVariationEditor(firstItemMissingVariations);
+       return;
+     }
 
-    setIsCartOpen(false);
+     setIsCartOpen(false);
 
-    let cartText = `*New Order Request*\n\n`;
-    items.forEach((item) => {
-      const itemPrice = getItemPrice(item);
-      cartText += `${BULLET_SYMBOL} ${item.product.name} (x${item.quantity}) - ${NAIRA_SYMBOL}${(itemPrice * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+     // Create a mapping of short IDs to Firebase URLs for image redirection
+     const imageShortMap: Record<string, string> = {};
+     
+     let cartText = `*New Order Request*\n\n`;
+     items.forEach((item) => {
+       const itemPrice = getItemPrice(item);
+       cartText += `${BULLET_SYMBOL} ${item.product.name} (x${item.quantity}) - ${NAIRA_SYMBOL}${(itemPrice * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
 
-      if (item.selectedVariations && item.selectedVariations.length > 0) {
-        const variationText = item.selectedVariations.map((variation) => `${variation.name}: ${variation.value}`).join(', ');
-        cartText += `  Variations: ${variationText}\n`;
-      }
+       if (item.selectedVariations && item.selectedVariations.length > 0) {
+         const variationText = item.selectedVariations.map((variation) => `${variation.name}: ${variation.value}`).join(', ');
+         cartText += `  Variations: ${variationText}\n`;
+       }
 
-      if (item.product.imageUrl) {
-        const shortenedImageUrl = getWebsiteImageUrl(item.product.imageUrl);
-        cartText += `  Image: ${shortenedImageUrl}\n`;
-      }
+       if (item.product.imageUrl) {
+         const shortId = createShortImageLink(item.product.imageUrl).split('/img/')[1];
+         imageShortMap[shortId] = item.product.imageUrl;
+         cartText += `  Image: ${createShortImageLink(item.product.imageUrl)}\n`;
+       }
 
-      if (item.product.images && item.product.images.length > 1) {
-        const extraImages = item.product.images.filter((imageUrl) => imageUrl !== item.product.imageUrl);
-        if (extraImages.length > 0) {
-          const shortenedExtraImages = extraImages.map(url => getWebsiteImageUrl(url));
-          cartText += `  More Images: ${shortenedExtraImages.join(', ')}\n`;
-        }
-      }
-    });
+       if (item.product.images && item.product.images.length > 1) {
+         const extraImages = item.product.images.filter((imageUrl) => imageUrl !== item.product.imageUrl);
+         if (extraImages.length > 0) {
+           const shortenedExtraImages = extraImages.map(url => createShortImageLink(url));
+           // Store mappings for extra images
+           extraImages.forEach((imgUrl, index) => {
+             const shortId = createShortImageLink(imgUrl).split('/img/')[1];
+             imageShortMap[shortId] = imgUrl;
+           });
+           cartText += `  More Images: ${shortenedExtraImages.join(', ')}\n`;
+         }
+       }
+     });
 
-    cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+     // Store the image mapping in localStorage for the redirect component to use
+     localStorage.setItem('imageShortMap', JSON.stringify(imageShortMap));
 
-    const sellerPhoneNumber = '+2347069214993';
-    const encodedText = encodeURIComponent(cartText);
-    const whatsappUrl = `https://wa.me/${sellerPhoneNumber}?text=${encodedText}`;
+     cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-    window.open(whatsappUrl, '_blank');
-  };
+     const sellerPhoneNumber = '+2347069214993';
+     const encodedText = encodeURIComponent(cartText);
+     const whatsappUrl = `https://wa.me/${sellerPhoneNumber}?text=${encodedText}`;
+
+     window.open(whatsappUrl, '_blank');
+   };
 
   return (
     <>

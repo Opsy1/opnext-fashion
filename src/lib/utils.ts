@@ -45,10 +45,16 @@ export const shortenUrlsForWhatsApp = (text: string): string => {
 export const createShortImageLink = (firebaseUrl: string): string => {
   if (!firebaseUrl) return '';
   
-  // Extract a short identifier from the Firebase URL
-  const urlParts = firebaseUrl.split('/');
-  const fileName = urlParts[urlParts.length - 1].split('?')[0];
-  const shortId = fileName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 8);
+  // Generate a more reliable short ID using a hash of the URL
+  let hash = 0;
+  for (let i = 0; i < firebaseUrl.length; i++) {
+    const char = firebaseUrl.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash = hash & hash; // Convert to 32-bit integer
+  }
+  
+  // Convert to positive hex string and take first 8 characters
+  const shortId = Math.abs(hash).toString(16).substring(0, 8);
   
   // Use a shorter, more professional URL format
   return `${window.location.origin}/img/${shortId}`;

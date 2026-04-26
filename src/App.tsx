@@ -15,6 +15,7 @@ import { Shop } from './pages/Shop';
 import { Admin } from './pages/Admin';
 import { Orders } from './pages/Orders';
 import { ImageViewer } from './pages/ImageViewer';
+import { ShortImageRedirect } from './pages/ShortImageRedirect';
 import { Toaster } from './components/ui/sonner';
 
 export default function App() {
@@ -25,13 +26,14 @@ export default function App() {
           <div className="min-h-screen w-full bg-[#FAFAFA] flex flex-col font-sans text-foreground">
             <Navbar />
             <main className="flex-1 flex flex-col w-full">
-                 <Routes>
-                 <Route path="/" element={<Home />} />
-                 <Route path="/shop" element={<Shop />} />
-                 <Route path="/admin" element={<Admin />} />
-                 <Route path="/orders" element={<Orders />} />
-                 <Route path="/view-image" element={<ImageViewer />} />
-               </Routes>
+                  <Routes>
+                  <Route path="/" element={<Home />} />
+                  <Route path="/shop" element={<Shop />} />
+                  <Route path="/admin" element={<Admin />} />
+                  <Route path="/orders" element={<Orders />} />
+                  <Route path="/view-image" element={<ImageViewer />} />
+                  <Route path="/img/:shortId" element={<ShortImageRedirect />} />
+                </Routes>
             </main>
             <Footer />
             <CartDrawer />
