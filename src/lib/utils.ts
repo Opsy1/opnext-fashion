@@ -37,3 +37,19 @@ export const shortenUrlsForWhatsApp = (text: string): string => {
     return getWebsiteImageUrl(match);
   });
 };
+
+/**
+ * Creates a simplified short URL for WhatsApp sharing
+ * Generates a short, clean URL that redirects to the image
+ */
+export const createShortImageLink = (firebaseUrl: string): string => {
+  if (!firebaseUrl) return '';
+  
+  // Extract a short identifier from the Firebase URL
+  const urlParts = firebaseUrl.split('/');
+  const fileName = urlParts[urlParts.length - 1].split('?')[0];
+  const shortId = fileName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 8);
+  
+  // Use a shorter, more professional URL format
+  return `${window.location.origin}/img/${shortId}`;
+};
