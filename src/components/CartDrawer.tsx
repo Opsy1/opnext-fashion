@@ -6,7 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ProductVariation, CartItem } from '../types';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
-import { getWebsiteImageUrl, createShortImageLink } from '../lib/utils';
+import { createShortImageLink, getImageViewerPath, getProductImageSources } from '../lib/utils';
 import {
   Sheet,
   SheetContent,
@@ -100,9 +100,6 @@ export const CartDrawer = () => {
 
      setIsCartOpen(false);
 
-     // Create a mapping of short IDs to Firebase URLs for image redirection
-     const imageShortMap: Record<string, string> = {};
-     
      let cartText = `*New Order Request*\n\n`;
      items.forEach((item) => {
        const itemPrice = getItemPrice(item);
@@ -114,27 +111,18 @@ export const CartDrawer = () => {
        }
 
        if (item.product.imageUrl) {
-         const shortId = createShortImageLink(item.product.imageUrl).split('/img/')[1];
-         imageShortMap[shortId] = item.product.imageUrl;
-         cartText += `  Image: ${createShortImageLink(item.product.imageUrl)}\n`;
+         cartText += `  Image: ${createShortImageLink(item.product, item.product.imageUrl)}\n`;
        }
 
-       if (item.product.images && item.product.images.length > 1) {
-         const extraImages = item.product.images.filter((imageUrl) => imageUrl !== item.product.imageUrl);
+       const productImages = getProductImageSources(item.product);
+       if (productImages.length > 1) {
+         const extraImages = productImages.filter((imageUrl) => imageUrl !== item.product.imageUrl);
          if (extraImages.length > 0) {
-           const shortenedExtraImages = extraImages.map(url => createShortImageLink(url));
-           // Store mappings for extra images
-           extraImages.forEach((imgUrl, index) => {
-             const shortId = createShortImageLink(imgUrl).split('/img/')[1];
-             imageShortMap[shortId] = imgUrl;
-           });
+           const shortenedExtraImages = extraImages.map((url) => createShortImageLink(item.product, url));
            cartText += `  More Images: ${shortenedExtraImages.join(', ')}\n`;
          }
        }
      });
-
-     // Store the image mapping in localStorage for the redirect component to use
-     localStorage.setItem('imageShortMap', JSON.stringify(imageShortMap));
 
      cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -205,7 +193,7 @@ export const CartDrawer = () => {
                         hasMissingItemVariations ? 'border-amber-200 bg-amber-50/40' : 'border-gray-100 bg-white'
                       }`}
                     >
-                       <div className="h-20 w-16 sm:h-24 sm:w-20 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0 cursor-pointer" onClick={() => window.open(`/view-image?url=${encodeURIComponent(item.product.imageUrl)}`, '_blank')}>
+                       <div className="h-20 w-16 sm:h-24 sm:w-20 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0 cursor-pointer" onClick={() => window.open(getImageViewerPath(item.product, item.product.imageUrl), '_blank')}>
                          <img
                            src={item.product.imageUrl}
                            alt={item.product.name}

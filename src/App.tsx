@@ -32,7 +32,8 @@ export default function App() {
                   <Route path="/admin" element={<Admin />} />
                   <Route path="/orders" element={<Orders />} />
                   <Route path="/view-image" element={<ImageViewer />} />
-                  <Route path="/img/:shortId" element={<ShortImageRedirect />} />
+                  <Route path="/img/:productId" element={<ShortImageRedirect />} />
+                  <Route path="/img/:productId/:imageIndex" element={<ShortImageRedirect />} />
                 </Routes>
             </main>
             <Footer />

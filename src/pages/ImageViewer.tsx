@@ -10,7 +10,7 @@ export const ImageViewer: React.FC = () => {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const url = params.get('url');
-    
+
     if (!url) {
       setError('No image URL provided');
       return;
@@ -19,7 +19,7 @@ export const ImageViewer: React.FC = () => {
     try {
       const decodedUrl = decodeURIComponent(url);
       setImageUrl(decodedUrl);
-    } catch (e) {
+    } catch (_error) {
       setError('Invalid image URL');
     }
   }, [location.search]);
@@ -52,7 +52,7 @@ export const ImageViewer: React.FC = () => {
             onClick={() => navigate(-1)}
             className="text-white/70 hover:text-white text-sm font-medium flex items-center gap-2"
           >
-            ← Back
+            Back
           </button>
           <button
             onClick={handleDownload}

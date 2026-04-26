@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { ShoppingCart, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Product } from '../types';
 import { useCart } from '../contexts/CartContext';
@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { toast } from 'sonner';
+import { getImageViewerPath } from '../lib/utils';
 import {
   Dialog,
   DialogContent,
@@ -63,7 +64,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               referrerPolicy="no-referrer"
               onClick={(e) => {
                 e.stopPropagation();
-                window.open(`/view-image?url=${encodeURIComponent(product.imageUrl)}`, '_blank');
+                window.open(getImageViewerPath(product, product.imageUrl), '_blank');
               }}
             />
             
@@ -100,7 +101,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                        referrerPolicy="no-referrer"
                        onClick={(e) => {
                          e.stopPropagation();
-                         window.open(`/view-image?url=${encodeURIComponent(src)}`, '_blank');
+                         window.open(getImageViewerPath(product, src), '_blank');
                        }}
                      />
                    </div>

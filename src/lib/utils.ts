@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
+import { Product } from '../types';
 
 /**
  * Combines and merges CSS class names using clsx and tailwind-merge
@@ -8,21 +9,31 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+export const getImageViewerPath = (product: Product, imageUrl?: string): string => {
+  if (!product?.id) return '';
+  
+  const images = getProductImageSources(product);
+  const resolvedImageUrl = imageUrl || product.imageUrl;
+  const imageIndex = Math.max(images.indexOf(resolvedImageUrl), 0);
+  
+  return getSharedProductImagePath(product.id, imageIndex);
+};
+
 /**
  * Converts a Firebase Storage URL to a website image viewer URL
- * This shortens the URL and routes it through the website domain
+ * This hides the Firebase domain and routes it through the website domain
  */
 export const getWebsiteImageUrl = (firebaseUrl: string): string => {
   if (!firebaseUrl) return '';
   
   // Check if this is already a website URL (from a previous conversion)
-  if (firebaseUrl.includes('/view-image?url=')) {
+  if (firebaseUrl.includes('/view-image?url=') || firebaseUrl.includes('/img/')) {
     return firebaseUrl;
   }
-  
-  // Encode the Firebase URL and create a website viewer URL
-  const encodedUrl = encodeURIComponent(firebaseUrl);
-  return `${window.location.origin}/view-image?url=${encodedUrl}`;
+
+  // Fallback to the old viewer if we don't have a product object
+  // This is less ideal but necessary for the regex-based shortenUrlsForWhatsApp
+  return `${window.location.origin}/view-image?url=${encodeURIComponent(firebaseUrl)}`;
 };
 
 /**
@@ -38,24 +49,35 @@ export const shortenUrlsForWhatsApp = (text: string): string => {
   });
 };
 
+export const getProductImageSources = (product: Product): string[] => {
+  const galleryImages = (product.images || []).filter(Boolean);
+
+  if (galleryImages.length === 0) {
+    return product.imageUrl ? [product.imageUrl] : [];
+  }
+
+  if (product.imageUrl && !galleryImages.includes(product.imageUrl)) {
+    return [product.imageUrl, ...galleryImages];
+  }
+
+  return galleryImages;
+};
+
+export const getSharedProductImagePath = (productId: string, imageIndex = 0): string => {
+  const safeImageIndex = Number.isFinite(imageIndex) && imageIndex > 0 ? Math.floor(imageIndex) : 0;
+
+  if (safeImageIndex === 0) {
+    return `/img/${encodeURIComponent(productId)}`;
+  }
+
+  return `/img/${encodeURIComponent(productId)}/${safeImageIndex + 1}`;
+};
+
 /**
  * Creates a simplified short URL for WhatsApp sharing
- * Generates a short, clean URL that redirects to the image
+ * Generates a short, clean URL that resolves the image through the website
  */
-export const createShortImageLink = (firebaseUrl: string): string => {
-  if (!firebaseUrl) return '';
-  
-  // Generate a more reliable short ID using a hash of the URL
-  let hash = 0;
-  for (let i = 0; i < firebaseUrl.length; i++) {
-    const char = firebaseUrl.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
-    hash = hash & hash; // Convert to 32-bit integer
-  }
-  
-  // Convert to positive hex string and take first 8 characters
-  const shortId = Math.abs(hash).toString(16).substring(0, 8);
-  
-  // Use a shorter, more professional URL format
-  return `${window.location.origin}/img/${shortId}`;
+export const createShortImageLink = (product: Product, imageUrl?: string): string => {
+  if (!product.id) return '';
+  return `${window.location.origin}${getImageViewerPath(product, imageUrl)}`;
 };

@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/dialog';
 import { Plus, Pencil, Trash2, ShieldCheck, Box, Tag, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
+import { getImageViewerPath } from '../lib/utils';
 
 export const Admin = () => {
   const { user, isAdmin } = useAuth();
@@ -442,7 +443,7 @@ export const Admin = () => {
                      <TableRow key={product.id} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors group">
                        <TableCell className="py-4 px-6">
                          <div className="flex items-center gap-4">
-                           <div className="h-14 w-12 shrink-0 rounded-lg overflow-hidden border border-gray-100 bg-white cursor-pointer" onClick={() => window.open(`/view-image?url=${encodeURIComponent(product.imageUrl)}`, '_blank')}>
+                           <div className="h-14 w-12 shrink-0 rounded-lg overflow-hidden border border-gray-100 bg-white cursor-pointer" onClick={() => window.open(getImageViewerPath(product, product.imageUrl), '_blank')}>
                                 <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                               </div>
                             <div>
