@@ -116,19 +116,25 @@ export const Navbar = () => {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="flex h-16 items-center justify-between">
           <div className="flex items-center gap-8">
-            <Link to="/" className="flex items-center gap-2 font-bold text-xl tracking-tight text-gray-900">
-              <Package className="h-6 w-6 text-black" />
+            <Link to="/" className="flex items-center gap-2 font-bold text-xl tracking-tight text-gray-900 group">
+              <div className="h-11 w-11 overflow-hidden rounded-xl bg-gray-50 flex items-center justify-center border border-gray-100/50 group-hover:border-gray-200 transition-colors">
+                <img 
+                  src="https://i.postimg.cc/cCRxGvr3/Top-Men-Fashion-Logo-Only.png" 
+                  alt="Logo" 
+                  className="h-full w-full object-cover scale-[2.2] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
+                />
+              </div>
               Top Men Fashion
             </Link>
             <nav className="hidden md:flex items-center gap-6">
-              <Link 
-                to="/" 
+              <Link
+                to="/"
                 className={`text-sm font-medium transition-colors hover:text-black ${location.pathname === '/' ? 'text-black' : 'text-gray-500'}`}
               >
                 Home
               </Link>
-              <Link 
-                to="/shop" 
+              <Link
+                to="/shop"
                 className={`text-sm font-medium transition-colors hover:text-black ${location.pathname === '/shop' ? 'text-black' : 'text-gray-500'}`}
               >
                 Shop All
@@ -143,15 +149,15 @@ export const Navbar = () => {
           </div>
 
           <div className="flex items-center gap-4">
-            <Button 
-              variant="ghost" 
-              size="icon" 
+            <Button
+              variant="ghost"
+              size="icon"
               onClick={() => setIsCartOpen(true)}
               className="relative text-gray-700 hover:text-black hover:bg-gray-100/50 rounded-full"
             >
               <ShoppingCart className="h-5 w-5" />
               {itemCount > 0 && (
-                <Badge 
+                <Badge
                   className="absolute -top-1 -right-1 h-5 w-5 flex items-center justify-center p-0 text-[10px] rounded-full bg-black text-white border-white border-2"
                 >
                   {itemCount}
@@ -197,15 +203,15 @@ export const Navbar = () => {
               </DropdownMenu>
             ) : (
               <>
-                <Button 
-                  variant="ghost" 
-                  className="hidden md:inline-flex text-sm font-medium text-gray-600 hover:text-black hover:bg-gray-100/50" 
+                <Button
+                  variant="ghost"
+                  className="hidden md:inline-flex text-sm font-medium text-gray-600 hover:text-black hover:bg-gray-100/50"
                   onClick={() => { setIsSignUp(false); setIsAuthOpen(true); }}
                 >
                   Log in
                 </Button>
-                <Button 
-                  className="hidden md:inline-flex bg-black text-white hover:bg-gray-800 rounded-full px-5" 
+                <Button
+                  className="hidden md:inline-flex bg-black text-white hover:bg-gray-800 rounded-full px-5"
                   onClick={() => { setIsSignUp(true); setIsAuthOpen(true); }}
                 >
                   Sign up
@@ -213,9 +219,9 @@ export const Navbar = () => {
               </>
             )}
 
-            <Button 
-              variant="ghost" 
-              size="icon" 
+            <Button
+              variant="ghost"
+              size="icon"
               className="md:hidden text-gray-700 hover:text-black hover:bg-gray-100/50 rounded-full"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             >
@@ -254,13 +260,13 @@ export const Navbar = () => {
           <form onSubmit={handleAuth} className="space-y-5 py-4">
             <div className="space-y-2">
               <Label htmlFor="email" className="font-semibold text-gray-700">Email</Label>
-              <Input 
-                id="email" 
-                type="email" 
+              <Input
+                id="email"
+                type="email"
                 placeholder="you@example.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                required 
+                required
                 className="bg-gray-50 border-gray-200"
               />
             </div>
@@ -269,8 +275,8 @@ export const Navbar = () => {
                 <div className="flex items-center justify-between">
                   <Label htmlFor="password" className="font-semibold text-gray-700">Password</Label>
                   {!isSignUp && (
-                    <button 
-                      type="button" 
+                    <button
+                      type="button"
                       onClick={() => setIsResetMode(true)}
                       className="text-xs text-black hover:underline"
                     >
@@ -279,13 +285,13 @@ export const Navbar = () => {
                   )}
                 </div>
                 <div className="relative">
-                  <Input 
-                    id="password" 
-                    type={showPassword ? "text" : "password"} 
+                  <Input
+                    id="password"
+                    type={showPassword ? "text" : "password"}
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    required 
+                    required
                     className="bg-gray-50 border-gray-200 pr-10"
                   />
                   <button
@@ -295,9 +301,9 @@ export const Navbar = () => {
                     aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? (
-                       <EyeOff className="h-5 w-5" />
+                      <EyeOff className="h-5 w-5" />
                     ) : (
-                       <Eye className="h-5 w-5" />
+                      <Eye className="h-5 w-5" />
                     )}
                   </button>
                 </div>
@@ -317,11 +323,11 @@ export const Navbar = () => {
                     <span className="bg-white px-3 text-gray-500">Or continue with</span>
                   </div>
                 </div>
-                <Button 
-                  type="button" 
-                  variant="outline" 
-                  className="w-full border-gray-200 text-gray-700 hover:bg-gray-50" 
-                  onClick={handleGoogleAuth} 
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full border-gray-200 text-gray-700 hover:bg-gray-50"
+                  onClick={handleGoogleAuth}
                   disabled={loading}
                 >
                   <svg viewBox="0 0 24 24" className="mr-2 h-4 w-4">
@@ -337,8 +343,8 @@ export const Navbar = () => {
 
             <div className="text-center text-sm mt-6 text-gray-500">
               {isResetMode ? (
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   onClick={() => setIsResetMode(false)}
                   className="text-black font-semibold hover:underline"
                 >
@@ -347,8 +353,8 @@ export const Navbar = () => {
               ) : (
                 <>
                   {isSignUp ? "Already have an account? " : "Don't have an account? "}
-                  <button 
-                    type="button" 
+                  <button
+                    type="button"
                     onClick={() => setIsSignUp(!isSignUp)}
                     className="text-black font-semibold hover:underline"
                   >

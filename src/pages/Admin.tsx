@@ -22,7 +22,7 @@ export const Admin = () => {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
-  
+
   const [formData, setFormData] = useState({
     name: '',
     description: '',
@@ -50,11 +50,11 @@ export const Admin = () => {
       console.error("Error fetching products:", error);
       setProducts([]); // Prevent crashing if map fails
       if (error?.code === 'permission-denied' || (error instanceof Error && error.message.includes('Missing or insufficient permissions'))) {
-         toast.error("Firebase Rules Error: You don't have permission to read products. Update your Firestore Rules to allow read access.", { duration: 8000 });
+        toast.error("Firebase Rules Error: You don't have permission to read products. Update your Firestore Rules to allow read access.", { duration: 8000 });
       } else if (error instanceof Error && error.message.includes('the client is offline')) {
-         toast.error("Firebase connection is timed out. Reconnecting...");
+        toast.error("Firebase connection is timed out. Reconnecting...");
       } else {
-         toast.error(`Failed to load products: ${error?.message || 'Check console'}`);
+        toast.error(`Failed to load products: ${error?.message || 'Check console'}`);
       }
     } finally {
       setLoading(false);
@@ -74,10 +74,10 @@ export const Admin = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     let finalImageUrl = formData.imageUrl;
     let finalImages = formData.images;
-    
+
     try {
       if (imageFiles.length > 0) {
         setUploadingImage(true);
@@ -101,7 +101,7 @@ export const Admin = () => {
         toast.error("Please provide an image URL or upload an image.");
         return;
       }
-      
+
       const productData = {
         name: formData.name,
         description: formData.description,
@@ -182,14 +182,18 @@ export const Admin = () => {
   return (
     <div className="flex-1 flex flex-col bg-gray-50 min-h-screen">
       <header className="h-20 bg-white border-b border-gray-100 flex items-center justify-between px-8 shrink-0 relative z-10 shadow-sm">
-        <div className="flex items-center gap-3">
-           <div className="h-10 w-10 bg-black text-white rounded-xl flex items-center justify-center">
-              <ShieldCheck className="h-5 w-5" />
-           </div>
-           <div>
-              <h1 className="text-lg font-bold text-gray-900 leading-tight">Admin Console</h1>
-              <p className="text-xs text-gray-500 font-medium">Manage your store resources</p>
-           </div>
+        <div className="flex items-center gap-4">
+          <div className="h-12 w-12 overflow-hidden rounded-xl bg-gray-50 flex items-center justify-center border border-gray-100 shadow-sm">
+            <img 
+              src="https://i.postimg.cc/cCRxGvr3/Top-Men-Fashion-Logo-Only.png" 
+              alt="Logo" 
+              className="h-full w-full object-cover scale-[2.2] object-[center_10%] transform"
+            />
+          </div>
+          <div>
+            <h1 className="text-lg font-bold text-gray-900 leading-tight">Admin Console</h1>
+            <p className="text-xs text-gray-500 font-medium">Manage your store resources</p>
+          </div>
         </div>
         <div className="flex items-center gap-4 text-sm font-medium">
           <span className="text-gray-600 hidden sm:inline-block">{user.email}</span>
@@ -200,44 +204,44 @@ export const Admin = () => {
       </header>
 
       <div className="p-8 max-w-7xl mx-auto w-full flex flex-col gap-8 overflow-y-auto pb-24">
-        
+
         {/* Stats Section */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
             <div className="flex justify-between items-start mb-4">
-               <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Total Revenue</div>
-               <div className="p-2 bg-green-50 rounded-lg text-green-600"><Tag className="h-4 w-4" /></div>
+              <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Total Revenue</div>
+              <div className="p-2 bg-green-50 rounded-lg text-green-600"><Tag className="h-4 w-4" /></div>
             </div>
             <div className="text-3xl font-extrabold text-gray-900">₦142,504</div>
             <div className="mt-2 flex items-center text-sm font-medium text-green-600">
-               <span className="text-green-500 mr-1">+14.5%</span> from last month
+              <span className="text-green-500 mr-1">+14.5%</span> from last month
             </div>
           </div>
-          
+
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
             <div className="flex justify-between items-start mb-4">
-               <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Total Products</div>
-               <div className="p-2 bg-blue-50 rounded-lg text-blue-600"><Box className="h-4 w-4" /></div>
+              <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Total Products</div>
+              <div className="p-2 bg-blue-50 rounded-lg text-blue-600"><Box className="h-4 w-4" /></div>
             </div>
             <div className="text-3xl font-extrabold text-gray-900">{products.length}</div>
             <div className="mt-2 text-sm font-medium text-gray-400">Total active SKUs</div>
           </div>
-          
+
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
             <div className="flex justify-between items-start mb-4">
-               <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Avg. Price</div>
-               <div className="p-2 bg-purple-50 rounded-lg text-purple-600"><RefreshCw className="h-4 w-4" /></div>
+              <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Avg. Price</div>
+              <div className="p-2 bg-purple-50 rounded-lg text-purple-600"><RefreshCw className="h-4 w-4" /></div>
             </div>
             <div className="text-3xl font-extrabold text-gray-900">
-              ₦{products.length > 0 ? (products.reduce((sum, p) => sum + p.price, 0) / products.length).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '0.00'}
+              ₦{products.length > 0 ? (products.reduce((sum, p) => sum + p.price, 0) / products.length).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}
             </div>
             <div className="mt-2 text-sm font-medium text-gray-400">Per item average</div>
           </div>
-          
+
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
             <div className="flex justify-between items-start mb-4">
-               <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider text-orange-500">Out of Stock</div>
-               <div className="p-2 bg-orange-50 rounded-lg text-orange-600"><Box className="h-4 w-4" /></div>
+              <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider text-orange-500">Out of Stock</div>
+              <div className="p-2 bg-orange-50 rounded-lg text-orange-600"><Box className="h-4 w-4" /></div>
             </div>
             <div className="text-3xl font-extrabold text-gray-900">
               {products.filter(p => p.hasOwnProperty('isAvailable') ? !p.isAvailable : p.stock === 0).length}
@@ -250,8 +254,8 @@ export const Admin = () => {
         <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
           <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row justify-between items-center bg-white gap-4">
             <div>
-               <h2 className="text-xl font-bold text-gray-900">Product Inventory</h2>
-               <p className="text-sm text-gray-500 mt-1">Manage all your products, pricing, and stock.</p>
+              <h2 className="text-xl font-bold text-gray-900">Product Inventory</h2>
+              <p className="text-sm text-gray-500 mt-1">Manage all your products, pricing, and stock.</p>
             </div>
             <Dialog open={isDialogOpen} onOpenChange={(open) => {
               setIsDialogOpen(open);
@@ -262,7 +266,7 @@ export const Admin = () => {
                   <Plus className="mr-2 h-4 w-4" /> Add Product
                 </Button>
               } />
-              
+
               <DialogContent className="sm:max-w-[550px] rounded-3xl p-0 border-none shadow-2xl overflow-hidden">
                 <DialogHeader className="p-6 pb-2">
                   <DialogTitle className="text-2xl font-bold text-gray-900">{editingProduct ? 'Edit Product' : 'Add New Product'}</DialogTitle>
@@ -284,12 +288,12 @@ export const Admin = () => {
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="isAvailable" className="text-sm font-semibold text-gray-700">Availability</Label>
-                        <select 
-                          id="isAvailable" 
-                          name="isAvailable" 
-                          value={formData.isAvailable ? 'true' : 'false'} 
-                          onChange={(e) => setFormData({...formData, isAvailable: e.target.value === 'true'})} 
-                          required 
+                        <select
+                          id="isAvailable"
+                          name="isAvailable"
+                          value={formData.isAvailable ? 'true' : 'false'}
+                          onChange={(e) => setFormData({ ...formData, isAvailable: e.target.value === 'true' })}
+                          required
                           className="flex h-11 w-full items-center justify-between rounded-xl border border-input bg-white px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-black focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           <option value="true">In Stock</option>
@@ -308,37 +312,37 @@ export const Admin = () => {
                         <div key={idx} className="grid grid-cols-1 gap-3 rounded-2xl border border-gray-200 bg-white p-3 sm:grid-cols-[minmax(150px,0.9fr)_minmax(0,1.8fr)_auto] sm:items-end">
                           <div className="space-y-2 min-w-0">
                             <Label className="text-xs font-semibold uppercase tracking-wide text-gray-500">Variation name</Label>
-                            <Input 
-                              placeholder="e.g. Size" 
+                            <Input
+                              placeholder="e.g. Size"
                               value={v.name}
                               onChange={(e) => {
                                 const newVars = [...formData.variations];
                                 newVars[idx].name = e.target.value;
-                                setFormData({...formData, variations: newVars});
+                                setFormData({ ...formData, variations: newVars });
                               }}
                               className="h-11 rounded-xl min-w-0"
                             />
                           </div>
                           <div className="space-y-2 min-w-0">
                             <Label className="text-xs font-semibold uppercase tracking-wide text-gray-500">Variation options</Label>
-                            <Input 
-                              placeholder="e.g. S, M, L, XL" 
+                            <Input
+                              placeholder="e.g. S, M, L, XL"
                               value={v.value}
                               onChange={(e) => {
                                 const newVars = [...formData.variations];
                                 newVars[idx].value = e.target.value;
-                                setFormData({...formData, variations: newVars});
+                                setFormData({ ...formData, variations: newVars });
                               }}
                               className="h-11 rounded-xl min-w-0"
                             />
                           </div>
-                          <Button 
-                            type="button" 
-                            variant="ghost" 
+                          <Button
+                            type="button"
+                            variant="ghost"
                             size="icon"
                             onClick={() => {
                               const newVars = formData.variations.filter((_, i) => i !== idx);
-                              setFormData({...formData, variations: newVars});
+                              setFormData({ ...formData, variations: newVars });
                             }}
                             className="h-11 w-11 text-red-500 hover:bg-red-50 sm:self-end"
                           >
@@ -346,12 +350,12 @@ export const Admin = () => {
                           </Button>
                         </div>
                       ))}
-                      <Button 
-                        type="button" 
-                        variant="outline" 
+                      <Button
+                        type="button"
+                        variant="outline"
                         size="sm"
                         onClick={() => {
-                          setFormData({...formData, variations: [...formData.variations, { name: '', value: '' }]});
+                          setFormData({ ...formData, variations: [...formData.variations, { name: '', value: '' }] });
                         }}
                         className="mt-2"
                       >
@@ -361,35 +365,35 @@ export const Admin = () => {
                     <div className="space-y-2">
                       <Label htmlFor="image" className="text-sm font-semibold text-gray-700">Product Images</Label>
                       <div className="flex items-center gap-4">
-                         <Input 
-                           id="image" 
-                           name="image" 
-                           type="file" 
-                           accept="image/*"
-                           multiple
-                           onChange={handleFileChange} 
-                           required={!editingProduct && !formData.imageUrl} 
-                           className="file:bg-black file:text-white file:border-none file:rounded-lg file:px-4 file:py-1 file:mr-4 file:font-semibold flex-1 h-30 items-center justify-center bg-white rounded-xl pt-2 pb-2 pl-3"
-                         />
+                        <Input
+                          id="image"
+                          name="image"
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          onChange={handleFileChange}
+                          required={!editingProduct && !formData.imageUrl}
+                          className="file:bg-black file:text-white file:border-none file:rounded-lg file:px-4 file:py-1 file:mr-4 file:font-semibold flex-1 h-30 items-center justify-center bg-white rounded-xl pt-2 pb-2 pl-3"
+                        />
                       </div>
-                      
+
                       {formData.images.length > 0 && imageFiles.length === 0 && (
                         <div className="mt-4 p-3 bg-white rounded-xl border border-gray-200 flex items-start gap-3 flex-col">
                           <span className="text-sm text-gray-500 font-medium">Current images (will be kept if no new files are uploaded):</span>
                           <div className="flex gap-2 overflow-x-auto w-full">
                             {formData.images.map((img, idx) => (
                               <div key={idx} className="h-16 w-16 rounded-lg bg-gray-100 overflow-hidden shrink-0 border border-gray-200">
-                                 <img src={img} alt={`Current ${idx}`} className="w-full h-full object-cover" />
+                                <img src={img} alt={`Current ${idx}`} className="w-full h-full object-cover" />
                               </div>
                             ))}
                           </div>
                         </div>
                       )}
-                      
+
                       {formData.imageUrl && formData.images.length === 0 && imageFiles.length === 0 && (
                         <div className="mt-4 p-3 bg-white rounded-xl border border-gray-200 flex items-center gap-3">
                           <div className="h-12 w-12 rounded-lg bg-gray-100 overflow-hidden shrink-0 border border-gray-200">
-                             <img src={formData.imageUrl} alt="Current" className="w-full h-full object-cover" />
+                            <img src={formData.imageUrl} alt="Current" className="w-full h-full object-cover" />
                           </div>
                           <span className="text-sm text-gray-500 font-medium">Current image will be used if no new file is uploaded.</span>
                         </div>
@@ -408,78 +412,78 @@ export const Admin = () => {
           </div>
 
           <div className="overflow-x-auto">
-             <Table>
-               <TableHeader className="bg-gray-50">
-                 <TableRow className="border-b border-gray-100">
-                   <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider">Product</TableHead>
-                   <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider hidden md:table-cell">Category</TableHead>
-                   <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Price</TableHead>
-                   <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-center">Status / Stock</TableHead>
-                   <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Actions</TableHead>
-                 </TableRow>
-               </TableHeader>
-               <TableBody>
-                 {loading ? (
-                   <TableRow>
-                     <TableCell colSpan={5} className="text-center py-12">
-                        <div className="flex flex-col items-center justify-center">
-                           <div className="h-8 w-8 border-4 border-gray-200 border-t-black rounded-full animate-spin mb-4"></div>
-                           <p className="text-gray-500 font-medium text-sm">Loading inventory...</p>
+            <Table>
+              <TableHeader className="bg-gray-50">
+                <TableRow className="border-b border-gray-100">
+                  <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider">Product</TableHead>
+                  <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider hidden md:table-cell">Category</TableHead>
+                  <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Price</TableHead>
+                  <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-center">Status / Stock</TableHead>
+                  <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {loading ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center py-12">
+                      <div className="flex flex-col items-center justify-center">
+                        <div className="h-8 w-8 border-4 border-gray-200 border-t-black rounded-full animate-spin mb-4"></div>
+                        <p className="text-gray-500 font-medium text-sm">Loading inventory...</p>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ) : products.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center py-16">
+                      <div className="flex flex-col items-center justify-center text-gray-400">
+                        <Box className="h-12 w-12 mb-4 opacity-20" />
+                        <p className="text-gray-900 font-medium text-lg">No products found</p>
+                        <p className="text-sm mt-1">Add your first product to start selling.</p>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  products.map((product) => (
+                    <TableRow key={product.id} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors group">
+                      <TableCell className="py-4 px-6">
+                        <div className="flex items-center gap-4">
+                          <div className="h-14 w-12 shrink-0 rounded-lg overflow-hidden border border-gray-100 bg-white cursor-pointer" onClick={() => window.open(getImageViewerPath(product, product.imageUrl), '_blank')}>
+                            <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                          </div>
+                          <div>
+                            <p className="font-semibold text-gray-900 text-sm line-clamp-1">{product.name}</p>
+                            <p className="text-xs text-gray-500 mt-0.5 line-clamp-1 md:hidden">{product.category}</p>
+                          </div>
                         </div>
-                     </TableCell>
-                   </TableRow>
-                 ) : products.length === 0 ? (
-                   <TableRow>
-                     <TableCell colSpan={5} className="text-center py-16">
-                        <div className="flex flex-col items-center justify-center text-gray-400">
-                           <Box className="h-12 w-12 mb-4 opacity-20" />
-                           <p className="text-gray-900 font-medium text-lg">No products found</p>
-                           <p className="text-sm mt-1">Add your first product to start selling.</p>
+                      </TableCell>
+                      <TableCell className="py-4 px-6 text-sm text-gray-500 hidden md:table-cell">{product.category}</TableCell>
+                      <TableCell className="py-4 px-6 text-right font-medium text-gray-900 text-sm">₦{product.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                      <TableCell className="py-4 px-6 text-center">
+                        {(product.hasOwnProperty('isAvailable') ? product.isAvailable : product.stock > 0) ? (
+                          <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-100">
+                            In Stock
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-200">
+                            Out of Stock
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="py-4 px-6 text-right">
+                        <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg bg-white border-gray-200 text-gray-600 hover:text-black shadow-sm" onClick={() => openEditDialog(product)}>
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg bg-white border-gray-200 text-red-500 hover:text-white hover:bg-red-500 hover:border-red-500 shadow-sm transition-colors" onClick={() => handleDelete(product.id)}>
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
                         </div>
-                     </TableCell>
-                   </TableRow>
-                 ) : (
-                   products.map((product) => (
-                     <TableRow key={product.id} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors group">
-                       <TableCell className="py-4 px-6">
-                         <div className="flex items-center gap-4">
-                           <div className="h-14 w-12 shrink-0 rounded-lg overflow-hidden border border-gray-100 bg-white cursor-pointer" onClick={() => window.open(getImageViewerPath(product, product.imageUrl), '_blank')}>
-                                <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                              </div>
-                            <div>
-                               <p className="font-semibold text-gray-900 text-sm line-clamp-1">{product.name}</p>
-                               <p className="text-xs text-gray-500 mt-0.5 line-clamp-1 md:hidden">{product.category}</p>
-                            </div>
-                         </div>
-                       </TableCell>
-                       <TableCell className="py-4 px-6 text-sm text-gray-500 hidden md:table-cell">{product.category}</TableCell>
-                       <TableCell className="py-4 px-6 text-right font-medium text-gray-900 text-sm">₦{product.price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</TableCell>
-                       <TableCell className="py-4 px-6 text-center">
-                         {(product.hasOwnProperty('isAvailable') ? product.isAvailable : product.stock > 0) ? (
-                           <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-100">
-                             In Stock
-                           </div>
-                         ) : (
-                           <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-200">
-                             Out of Stock
-                           </div>
-                         )}
-                       </TableCell>
-                       <TableCell className="py-4 px-6 text-right">
-                         <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg bg-white border-gray-200 text-gray-600 hover:text-black shadow-sm" onClick={() => openEditDialog(product)}>
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg bg-white border-gray-200 text-red-500 hover:text-white hover:bg-red-500 hover:border-red-500 shadow-sm transition-colors" onClick={() => handleDelete(product.id)}>
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                         </div>
-                       </TableCell>
-                     </TableRow>
-                   ))
-                 )}
-               </TableBody>
-             </Table>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
           </div>
         </div>
       </div>

@@ -1,31 +1,35 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { 
-  Instagram, 
-  Twitter, 
-  Facebook, 
-  Mail, 
-  Phone, 
-  MapPin, 
-  ShoppingBag 
+import {
+  Instagram,
+  Twitter,
+  Facebook,
+  Mail,
+  Phone,
+  MapPin,
+  ShoppingBag
 } from 'lucide-react';
 
 export function Footer() {
   const { isAdmin } = useAuth();
-  
+
   return (
     <footer className="bg-white border-t border-gray-100 pt-16 pb-8 mt-12 w-full">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
-          
+
           {/* Brand & About */}
           <div className="col-span-1 md:col-span-1">
-            <Link to="/" className="flex items-center gap-2 mb-4 group">
-              <div className="bg-black text-white p-2 rounded-lg group-hover:bg-gray-800 transition-colors">
-                <ShoppingBag className="h-5 w-5" />
+            <Link to="/" className="flex items-center gap-3 mb-4 group">
+              <div className="h-14 w-14 overflow-hidden rounded-2xl bg-gray-50 flex items-center justify-center border border-gray-100/50 group-hover:border-gray-200 transition-colors">
+                <img 
+                  src="https://i.postimg.cc/cCRxGvr3/Top-Men-Fashion-Logo-Only.png" 
+                  alt="Logo" 
+                  className="h-full w-full object-cover scale-[2.2] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
+                />
               </div>
-              <span className="font-bold text-xl tracking-tight">Top Men Fashion</span>
+              <span className="font-bold text-xl tracking-tight group-hover:text-black transition-colors">Top Men Fashion</span>
             </Link>
             <p className="text-gray-500 text-sm leading-relaxed mb-6">
               Curated fashion for the modern individual. We bring you the best styles, premium quality, and effortless elegance.
@@ -58,7 +62,7 @@ export function Footer() {
                 <Mail className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
                   {/* INSTRUCTION FOR USER: Change this email to your real contact email */}
-                  <a href="mailto:hello@opnextfashion.com" className="hover:text-black transition-colors">
+                  <a href="opefayemi1@gmail.com" className="hover:text-black transition-colors">
                     opefayemi1@gmail.com
                   </a>
                 </span>
@@ -78,7 +82,7 @@ export function Footer() {
                   {/* INSTRUCTION FOR USER: Change this to your real address */}
                   3 Storey Building Opposite<br />
                   Naomi Hospital, Ground Floor Shop 5&6,<br />
-                  Oke-Paadi Ogunpa Market Ibadan. 
+                  Oke-Paadi Ogunpa Market Ibadan.
                 </span>
               </li>
             </ul>
@@ -94,27 +98,27 @@ export function Footer() {
                 To change social links to your REAL profiles, replace the "href" value string "#" with your actual profile URL!
                 Example: href="https://instagram.com/yourbrand" 
               */}
-              <a 
-                href="#" 
-                target="_blank" 
-                rel="noopener noreferrer" 
+              <a
+                href="#"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="bg-gray-50 p-2.5 rounded-full text-gray-600 hover:bg-black hover:text-white transition-all transform hover:scale-110"
                 aria-label="Instagram"
               >
                 <Instagram className="h-4 w-4" />
               </a>
-              <a 
-                href="https://www.tiktok.com/@ope_fayemi?is_from_webapp=1&sender_device=pc" 
-                target="_blank" 
-                rel="noopener noreferrer" 
+              <a
+                href="https://www.tiktok.com/@ope_fayemi?is_from_webapp=1&sender_device=pc"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="bg-gray-50 p-2.5 rounded-full text-gray-600 hover:bg-black hover:text-white transition-all transform hover:scale-110"
                 aria-label="TikTok"
               >
                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.16-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72V12.7c-2.31-.76-4.96.22-5.95 2.51-.55 1.25-.41 2.81.33 3.95 1.05 1.53 3.19 1.93 4.88 1.05 1.34-.69 2.1-2.15 2.14-3.66.07-5.46.04-10.92.04-16.38h3.75z"/>
+                  <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.16-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72V12.7c-2.31-.76-4.96.22-5.95 2.51-.55 1.25-.41 2.81.33 3.95 1.05 1.53 3.19 1.93 4.88 1.05 1.34-.69 2.1-2.15 2.14-3.66.07-5.46.04-10.92.04-16.38h3.75z" />
                 </svg>
               </a>
-              
+
             </div>
           </div>
         </div>
