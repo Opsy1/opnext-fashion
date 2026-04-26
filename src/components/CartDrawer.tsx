@@ -6,6 +6,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ProductVariation, CartItem } from '../types';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
+import { getWebsiteImageUrl } from '../lib/utils';
 import {
   Sheet,
   SheetContent,
@@ -20,7 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
-import { getWebsiteImageUrl } from '../lib/utils';
+
 
 const NAIRA_SYMBOL = '\u20A6';
 const BULLET_SYMBOL = '\u2022';

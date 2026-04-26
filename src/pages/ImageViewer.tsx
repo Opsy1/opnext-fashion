@@ -66,7 +66,7 @@ export const ImageViewer: React.FC = () => {
             src={imageUrl}
             alt="Product"
             className="w-full h-auto max-h-[80vh] object-contain rounded-lg"
-            referrerPolicy="no-referrer"
+            crossOrigin="anonymous"
             onError={() => setError('Failed to load image')}
           />
         )}
