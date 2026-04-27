@@ -7,6 +7,7 @@ interface CartContextType {
   removeFromCart: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
   updateVariations: (cartItemId: string, variations: ProductVariation[]) => void;
+  updateSelectedImage: (cartItemId: string, imageUrl: string) => void;
   clearCart: () => void;
   total: number;
   isCartOpen: boolean;
@@ -90,6 +91,12 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ));
   };
 
+  const updateSelectedImage = (cartItemId: string, imageUrl: string) => {
+    setItems(prev => prev.map(item => 
+      item.id === cartItemId ? { ...item, selectedImage: imageUrl } : item
+    ));
+  };
+
   const clearCart = () => {
     setItems([]);
   };
@@ -108,7 +115,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   return (
     <CartContext.Provider value={{ 
-      items, addToCart, removeFromCart, updateQuantity, updateVariations, clearCart, total, isCartOpen, setIsCartOpen 
+      items, addToCart, removeFromCart, updateQuantity, updateVariations, updateSelectedImage, clearCart, total, isCartOpen, setIsCartOpen 
     }}>
       {children}
     </CartContext.Provider>

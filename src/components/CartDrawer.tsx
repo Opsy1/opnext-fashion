@@ -7,6 +7,8 @@ import { ProductVariation, CartItem } from '../types';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
 import { createShortImageLink, getImageViewerPath, getProductImageSources } from '../lib/utils';
+import { collection, addDoc } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 import {
   Sheet,
   SheetContent,
@@ -27,7 +29,7 @@ const NAIRA_SYMBOL = '\u20A6';
 const BULLET_SYMBOL = '\u2022';
 
 export const CartDrawer = () => {
-  const { items, isCartOpen, setIsCartOpen, updateQuantity, updateVariations, removeFromCart, total } = useCart();
+  const { items, isCartOpen, setIsCartOpen, updateQuantity, updateVariations, updateSelectedImage, removeFromCart, total } = useCart();
   const { user } = useAuth();
   const [editingVariationsFor, setEditingVariationsFor] = useState<string | null>(null);
   const [tempVariations, setTempVariations] = useState<ProductVariation[]>([]);
@@ -84,7 +86,7 @@ export const CartDrawer = () => {
     return itemPrice;
   };
 
-    const startCheckout = () => {
+    const startCheckout = async () => {
      if (items.length === 0) return;
 
      if (itemsMissingVariations.length > 0) {
@@ -100,6 +102,31 @@ export const CartDrawer = () => {
 
      setIsCartOpen(false);
 
+     try {
+       const orderData = {
+         userId: user?.uid || 'guest',
+         items: items.map(item => ({
+           productId: item.product.id || 'unknown',
+           name: item.product.name || 'Unknown Product',
+           price: getItemPrice(item) || 0,
+           quantity: item.quantity || 1,
+           imageUrl: item.selectedImage || item.product.imageUrl || null,
+           variations: (item.selectedVariations || []).map(v => ({
+             name: v.name,
+             value: v.value,
+             priceModifier: v.priceModifier ?? null
+           }))
+         })),
+         total,
+         createdAt: new Date(),
+         status: 'pending'
+       };
+       await addDoc(collection(db, 'orders'), orderData);
+     } catch (error) {
+       console.error('Failed to save order to database:', error);
+       toast.error('Warning: Could not save order history, but you can still checkout.');
+     }
+
      let cartText = `*New Order Request*\n\n`;
      items.forEach((item) => {
        const itemPrice = getItemPrice(item);
@@ -110,17 +137,9 @@ export const CartDrawer = () => {
          cartText += `  Variations: ${variationText}\n`;
        }
 
-       if (item.product.imageUrl) {
-         cartText += `  Image: ${createShortImageLink(item.product, item.product.imageUrl)}\n`;
-       }
-
-       const productImages = getProductImageSources(item.product);
-       if (productImages.length > 1) {
-         const extraImages = productImages.filter((imageUrl) => imageUrl !== item.product.imageUrl);
-         if (extraImages.length > 0) {
-           const shortenedExtraImages = extraImages.map((url) => createShortImageLink(item.product, url));
-           cartText += `  More Images: ${shortenedExtraImages.join(', ')}\n`;
-         }
+       const selectedImg = item.selectedImage || item.product.imageUrl;
+       if (selectedImg) {
+         cartText += `  Image: ${createShortImageLink(item.product, selectedImg)}\n`;
        }
      });
 
@@ -193,9 +212,9 @@ export const CartDrawer = () => {
                         hasMissingItemVariations ? 'border-amber-200 bg-amber-50/40' : 'border-gray-100 bg-white'
                       }`}
                     >
-                       <div className="h-20 w-16 sm:h-24 sm:w-20 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0 cursor-pointer" onClick={() => window.open(getImageViewerPath(item.product, item.product.imageUrl), '_blank')}>
+                      <div className="h-20 w-16 sm:h-24 sm:w-20 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0 cursor-pointer" onClick={() => window.open(getImageViewerPath(item.product, item.selectedImage || item.product.imageUrl), '_blank')}>
                          <img
-                           src={item.product.imageUrl}
+                           src={item.selectedImage || item.product.imageUrl}
                            alt={item.product.name}
                            className="h-full w-full object-cover"
                            referrerPolicy="no-referrer"
@@ -278,6 +297,30 @@ export const CartDrawer = () => {
                             <Trash2 className="h-3 w-3" />
                           </Button>
                         </div>
+                        {getProductImageSources(item.product).length > 1 && (
+                          <div className="mt-4 border-t border-gray-100 pt-3">
+                            <p className="text-xs text-gray-500 mb-2 font-medium">Select Color/Pattern</p>
+                            <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
+                              {getProductImageSources(item.product).map((imgUrl, idx) => (
+                                <button
+                                  key={idx}
+                                  onClick={() => updateSelectedImage(item.id, imgUrl)}
+                                  className={`relative h-12 w-12 flex-shrink-0 rounded-md overflow-hidden border-2 transition-all ${
+                                    (item.selectedImage || item.product.imageUrl) === imgUrl
+                                      ? 'border-black ring-2 ring-black ring-offset-1'
+                                      : 'border-transparent hover:border-gray-300'
+                                  }`}
+                                >
+                                  <img
+                                    src={imgUrl}
+                                    alt={`Option ${idx + 1}`}
+                                    className="h-full w-full object-cover"
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
