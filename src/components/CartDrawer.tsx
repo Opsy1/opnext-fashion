@@ -29,7 +29,7 @@ const NAIRA_SYMBOL = '\u20A6';
 const BULLET_SYMBOL = '\u2022';
 
 export const CartDrawer = () => {
-  const { items, isCartOpen, setIsCartOpen, updateQuantity, updateVariations, updateSelectedImage, removeFromCart, total } = useCart();
+  const { items, isCartOpen, setIsCartOpen, updateQuantity, updateVariations, updateSelectedImage, removeFromCart, total, clearCart } = useCart();
   const { user } = useAuth();
   const [editingVariationsFor, setEditingVariationsFor] = useState<string | null>(null);
   const [tempVariations, setTempVariations] = useState<ProductVariation[]>([]);
@@ -150,6 +150,7 @@ export const CartDrawer = () => {
      const whatsappUrl = `https://wa.me/${sellerPhoneNumber}?text=${encodedText}`;
 
      window.open(whatsappUrl, '_blank');
+     clearCart();
    };
 
   return (

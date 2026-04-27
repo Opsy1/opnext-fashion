@@ -94,7 +94,7 @@ export const ShortImageRedirect: React.FC = () => {
             src={imageUrl}
             alt="Product"
             className="w-full h-auto max-h-[80vh] object-contain rounded-lg"
-            crossOrigin="anonymous"
+            referrerPolicy="no-referrer"
             onError={() => setError('Failed to load image')}
           />
         ) : (
