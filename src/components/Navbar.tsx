@@ -119,7 +119,7 @@ export const Navbar = () => {
             <Link to="/" className="flex items-center gap-2 font-bold text-xl tracking-tight text-gray-900 group">
               <div className="h-11 w-11 overflow-hidden rounded-xl bg-gray-50 flex items-center justify-center border border-gray-100/50 group-hover:border-gray-200 transition-colors">
                 <img 
-                  src="https://i.postimg.cc/FFxVbz4B/Opnext-Style.png" 
+                  src="https://i.postimg.cc/6qp3stQK/Opnext-Style2.png" 
                   alt="Logo" 
                   className="h-full w-full object-cover scale-[] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
                 />
@@ -138,9 +138,6 @@ export const Navbar = () => {
                 className={`text-sm font-medium transition-colors hover:text-black ${location.pathname === '/shop' ? 'text-black' : 'text-gray-500'}`}
               >
                 Shop All
-              </Link>
-              <Link to="/#categories" onClick={(e) => handleNavClick(e, 'categories')} className="text-sm font-medium text-gray-500 transition-colors hover:text-black">
-                Collections
               </Link>
               <Link to="/#about" onClick={(e) => handleNavClick(e, 'about')} className="text-sm font-medium text-gray-500 transition-colors hover:text-black">
                 About
@@ -237,8 +234,7 @@ export const Navbar = () => {
           <nav className="flex flex-col gap-3">
             <Link to="/" className="text-sm font-medium text-gray-700 hover:text-black p-2 bg-gray-50 rounded-lg" onClick={() => setMobileMenuOpen(false)}>Home</Link>
             <Link to="/shop" className="text-sm font-medium text-gray-700 hover:text-black p-2 bg-gray-50 rounded-lg" onClick={() => setMobileMenuOpen(false)}>Shop All</Link>
-            <Link to="/#categories" className="text-sm font-medium text-gray-700 hover:text-black p-2 bg-gray-50 rounded-lg" onClick={(e) => { handleNavClick(e, 'categories'); setMobileMenuOpen(false); }}>Collections</Link>
-            <Link to="/#about" className="text-sm font-medium text-gray-700 hover:text-black p-2 bg-gray-50 rounded-lg" onClick={(e) => { handleNavClick(e, 'about'); setMobileMenuOpen(false); }}>About</Link>
+             <Link to="/#about" className="text-sm font-medium text-gray-700 hover:text-black p-2 bg-gray-50 rounded-lg" onClick={(e) => { handleNavClick(e, 'about'); setMobileMenuOpen(false); }}>About</Link>
             {!user && (
               <div className="flex gap-2 mt-4 pt-4 border-t border-gray-100">
                 <Button variant="outline" className="w-full" onClick={() => { setIsSignUp(false); setIsAuthOpen(true); setMobileMenuOpen(false); }}>Log in</Button>

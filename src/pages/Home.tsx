@@ -4,9 +4,8 @@ import { collection, getDocs, query, orderBy } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Product } from '../types';
 import { ProductCard } from '../components/ProductCard';
-import { Input } from '../components/ui/input';
 import { Button } from '../components/ui/button';
-import { Search, ChevronRight, ArrowRight, ChevronLeft } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 
 import { useAuth } from '../contexts/AuthContext';
 import { toast } from 'sonner';
@@ -24,8 +23,6 @@ export const Home = () => {
   const navigate = useNavigate();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeCategory, setActiveCategory] = useState<string>('All');
 
   // Carousel state
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
@@ -104,15 +101,6 @@ export const Home = () => {
     fetchProducts();
   }, []);
 
-  const categories = ['All', ...Array.from(new Set(products.map(p => p.category)))];
-
-  const filteredProducts = products.filter(product => {
-    const matchesSearch = product.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          product.description.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = activeCategory === 'All' || product.category === activeCategory;
-    return matchesSearch && matchesCategory;
-  });
-
   return (
     <div className="flex-1 bg-white">
       {/* Hero Section */}
@@ -189,71 +177,35 @@ export const Home = () => {
       </div>
 
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-24" id="featured">
-        {/* Header & Filters */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 mb-12">
           <div className="max-w-2xl">
-            <h2 className="text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl">Featured Products</h2>
-            <p className="mt-4 text-gray-500 text-lg">The latest arrivals, curated just for you.</p>
+            <h2 className="text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl">New Arrivals</h2>
+            <p className="mt-4 text-gray-500 text-lg">The latest additions to our collection.</p>
           </div>
-          
-          <div className="flex flex-col sm:flex-row items-center gap-4 w-full md:w-auto">
-            <div className="relative w-full sm:w-72">
-              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                <Search className="h-4 w-4 text-gray-400" />
-              </div>
-              <Input
-                type="text"
-                placeholder="Search products..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-11 h-12 w-full rounded-full border-gray-200 bg-gray-50/50 focus-visible:ring-black shadow-sm"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Categories */}
-        <div className="flex overflow-x-auto pb-4 mb-10 -mx-4 px-4 sm:mx-0 sm:px-0 gap-3 no-scrollbar" id="categories">
-          {categories.map((category) => (
-            <button
-              key={category}
-              onClick={() => setActiveCategory(category)}
-              className={`whitespace-nowrap px-6 py-2.5 rounded-full text-sm font-medium transition-all duration-300 ${
-                activeCategory === category
-                  ? 'bg-black text-white shadow-md transform scale-105'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-900'
-              }`}
-            >
-              {category}
-            </button>
-          ))}
         </div>
 
         {loading ? (
           <div className="flex justify-center items-center py-32">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-black"></div>
           </div>
-        ) : filteredProducts.length === 0 ? (
+        ) : products.length === 0 ? (
           <div className="text-center py-32 bg-gray-50 rounded-3xl border border-gray-100 border-dashed">
             <h3 className="mt-2 text-xl font-semibold text-gray-900">No products found</h3>
-            <p className="mt-2 text-gray-500">We couldn't find anything matching "{searchQuery}".</p>
-            <Button 
-              variant="outline" 
-              className="mt-6 rounded-full"
-              onClick={() => {
-                setSearchQuery('');
-                setActiveCategory('All');
-              }}
-            >
-              Clear filters
-            </Button>
+            <p className="mt-2 text-gray-500">Check back soon for new arrivals.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-8 gap-y-12">
-            {filteredProducts.map(product => (
-              <ProductCard key={product.id} product={product} />
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-12 mb-12">
+              {products.slice(0, 8).map(product => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+            <div className="text-center">
+              <Button size="lg" className="bg-black text-white hover:bg-gray-800 rounded-full h-14 px-10 text-base shadow-xl shadow-black/10 transition-transform duration-300 hover:scale-[1.02]" onClick={() => navigate('/shop')}>
+                View All <ArrowRight className="ml-2 h-5 w-5" />
+              </Button>
+            </div>
+          </>
         )}
       </div>
       

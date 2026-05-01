@@ -184,12 +184,11 @@ export const Admin = () => {
       <header className="h-20 bg-white border-b border-gray-100 flex items-center justify-between px-8 shrink-0 relative z-10 shadow-sm">
         <div className="flex items-center gap-4">
           <div className="h-12 w-12 overflow-hidden rounded-xl bg-gray-50 flex items-center justify-center border border-gray-100 shadow-sm">
-            <img 
-               src="https://i.postimg.cc/cCRxGvr3/Top-Men-Fashion-Logo-Only.png"
-               alt="Opnext Style logo"
-              alt="Logo" 
-              className="h-full w-full object-cover scale-[2.2] object-[center_10%] transform"
-            />
+              <img 
+                 src="https://i.postimg.cc/cCRxGvr3/Top-Men-Fashion-Logo-Only.png"
+                 alt="Opnext Style logo"
+                 className="h-full w-full object-cover scale-[2.2] object-[center_10%] transform"
+               />
           </div>
           <div>
             <h1 className="text-lg font-bold text-gray-900 leading-tight">Admin Console</h1>

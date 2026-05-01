@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { getFirestore, getDocFromServer, doc, initializeFirestore } from 'firebase/firestore';
+import { getFirestore, doc, initializeFirestore, getDoc } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
 // TODO: Replace this with your actual Firebase configuration
@@ -24,7 +24,8 @@ export const googleProvider = new GoogleAuthProvider();
 
 async function testConnection() {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    const docRef = doc(db, 'test', 'connection');
+    await getDoc(docRef);
   } catch (error) {
     console.error("Firestore connection error:", error);
     if(error instanceof Error && error.message.includes('the client is offline')) {

@@ -24,7 +24,7 @@ export function Footer() {
             <Link to="/" className="flex items-center gap-3 mb-4 group">
               <div className="h-14 w-14 overflow-hidden rounded-2xl bg-gray-50 flex items-center justify-center border border-gray-100/50 group-hover:border-gray-200 transition-colors">
                 <img 
-                  src="https://i.postimg.cc/FFxVbz4B/Opnext-Style.png" 
+                  src="https://i.postimg.cc/6qp3stQK/Opnext-Style2.png" 
                   alt="Logo" 
                   className="h-full w-full object-cover scale-[] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
                 />
@@ -62,8 +62,8 @@ export function Footer() {
                 <Mail className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
                   {/* INSTRUCTION FOR USER: Change this email to your real contact email */}
-                  <a href="opefayemi1@gmail.com" className="hover:text-black transition-colors">
-                    opefayemi1@gmail.com
+                  <a href="opnextstyle@gmail.com" className="hover:text-black transition-colors">
+                    opnextstyle@gmail.com
                   </a>
                 </span>
               </li>
