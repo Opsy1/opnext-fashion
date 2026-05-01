@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { collection, getDocs, addDoc, deleteDoc, doc, updateDoc } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
 import { Product, ProductVariation } from '../types';
 import { useAuth } from '../contexts/AuthContext';
@@ -22,6 +22,7 @@ export const Admin = () => {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [imagesToDelete, setImagesToDelete] = useState<string[]>([]);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -75,8 +76,7 @@ export const Admin = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    let finalImageUrl = formData.imageUrl;
-    let finalImages = formData.images;
+    let finalImages = [...formData.images];
 
     try {
       if (imageFiles.length > 0) {
@@ -89,16 +89,22 @@ export const Admin = () => {
               return await getDownloadURL(snapshot.ref);
             })
           );
-          finalImageUrl = uploadedUrls[0];
-          finalImages = uploadedUrls;
+          finalImages = [...finalImages, ...uploadedUrls];
         } catch (uploadError: any) {
           console.error("Storage upload error:", uploadError);
           setUploadingImage(false);
           toast.error(`Image upload failed: ${uploadError?.message || String(uploadError)}`);
           return;
         }
-      } else if (!finalImageUrl && !editingProduct) {
+      } else if (finalImages.length === 0 && !editingProduct) {
         toast.error("Please provide an image URL or upload an image.");
+        return;
+      }
+
+      let finalImageUrl = finalImages.length > 0 ? finalImages[0] : '';
+      if (!finalImageUrl) {
+        toast.error("Product must have at least one image.");
+        setUploadingImage(false);
         return;
       }
 
@@ -117,6 +123,19 @@ export const Admin = () => {
 
       if (editingProduct) {
         await updateDoc(doc(db, 'products', editingProduct.id), productData);
+        
+        // Delete images from storage that were removed during edit
+        for (const url of imagesToDelete) {
+          if (url.includes('firebasestorage.googleapis.com')) {
+            try {
+              const imageRef = ref(storage, url);
+              await deleteObject(imageRef);
+            } catch (err) {
+              console.error("Failed to delete image from storage:", url, err);
+            }
+          }
+        }
+        
         toast.success("Product updated successfully");
       } else {
         await addDoc(collection(db, 'products'), productData);
@@ -136,7 +155,26 @@ export const Admin = () => {
 
   const handleDelete = async (id: string) => {
     try {
+      const productToDelete = products.find(p => p.id === id);
       await deleteDoc(doc(db, 'products', id));
+      
+      if (productToDelete) {
+        const urlsToDelete = productToDelete.images && productToDelete.images.length > 0 
+          ? productToDelete.images 
+          : (productToDelete.imageUrl ? [productToDelete.imageUrl] : []);
+          
+        for (const url of urlsToDelete) {
+          if (url.includes('firebasestorage.googleapis.com')) {
+            try {
+              const imageRef = ref(storage, url);
+              await deleteObject(imageRef);
+            } catch (err) {
+              console.error("Failed to delete image from storage during product deletion", url, err);
+            }
+          }
+        }
+      }
+      
       toast.success("Product deleted");
       fetchProducts();
     } catch (error) {
@@ -152,11 +190,12 @@ export const Admin = () => {
       description: product.description,
       price: product.price.toString(),
       imageUrl: product.imageUrl,
-      images: product.images || [],
+      images: product.images && product.images.length > 0 ? product.images : (product.imageUrl ? [product.imageUrl] : []),
       category: product.category,
       isAvailable: product.isAvailable ?? product.stock > 0,
       variations: product.variations || []
     });
+    setImagesToDelete([]);
     setIsDialogOpen(true);
   };
 
@@ -173,6 +212,7 @@ export const Admin = () => {
       variations: []
     });
     setImageFiles([]);
+    setImagesToDelete([]);
   };
 
   if (!user || !isAdmin) {
@@ -377,25 +417,30 @@ export const Admin = () => {
                         />
                       </div>
 
-                      {formData.images.length > 0 && imageFiles.length === 0 && (
+                      {formData.images.length > 0 && (
                         <div className="mt-4 p-3 bg-white rounded-xl border border-gray-200 flex items-start gap-3 flex-col">
-                          <span className="text-sm text-gray-500 font-medium">Current images (will be kept if no new files are uploaded):</span>
+                          <span className="text-sm text-gray-500 font-medium">Current images (new uploads will be added to these):</span>
                           <div className="flex gap-2 overflow-x-auto w-full">
                             {formData.images.map((img, idx) => (
-                              <div key={idx} className="h-16 w-16 rounded-lg bg-gray-100 overflow-hidden shrink-0 border border-gray-200">
+                              <div key={idx} className="relative h-16 w-16 rounded-lg bg-gray-100 overflow-hidden shrink-0 border border-gray-200 group">
                                 <img src={img} alt={`Current ${idx}`} className="w-full h-full object-cover" />
+                                <button
+                                  type="button"
+                                  className="absolute top-1 right-1 bg-red-500/80 hover:bg-red-600 text-white p-1 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                                  onClick={() => {
+                                    const newImages = [...formData.images];
+                                    newImages.splice(idx, 1);
+                                    setFormData({ ...formData, images: newImages });
+                                    if (img.includes('firebasestorage.googleapis.com')) {
+                                      setImagesToDelete(prev => [...prev, img]);
+                                    }
+                                  }}
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
                               </div>
                             ))}
                           </div>
-                        </div>
-                      )}
-
-                      {formData.imageUrl && formData.images.length === 0 && imageFiles.length === 0 && (
-                        <div className="mt-4 p-3 bg-white rounded-xl border border-gray-200 flex items-center gap-3">
-                          <div className="h-12 w-12 rounded-lg bg-gray-100 overflow-hidden shrink-0 border border-gray-200">
-                            <img src={formData.imageUrl} alt="Current" className="w-full h-full object-cover" />
-                          </div>
-                          <span className="text-sm text-gray-500 font-medium">Current image will be used if no new file is uploaded.</span>
                         </div>
                       )}
                     </div>

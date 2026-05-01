@@ -62,10 +62,6 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               alt={product.name} 
               className="object-cover w-full h-full transition-transform duration-700 ease-out group-hover:scale-105 cursor-pointer"
               referrerPolicy="no-referrer"
-              onClick={(e) => {
-                e.stopPropagation();
-                window.open(getImageViewerPath(product, product.imageUrl), '_blank');
-              }}
             />
             
             {/* Badges Overlays */}
