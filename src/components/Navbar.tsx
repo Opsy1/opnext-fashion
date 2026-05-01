@@ -119,12 +119,12 @@ export const Navbar = () => {
             <Link to="/" className="flex items-center gap-2 font-bold text-xl tracking-tight text-gray-900 group">
               <div className="h-11 w-11 overflow-hidden rounded-xl bg-gray-50 flex items-center justify-center border border-gray-100/50 group-hover:border-gray-200 transition-colors">
                 <img 
-                  src="https://i.postimg.cc/cCRxGvr3/Top-Men-Fashion-Logo-Only.png" 
+                  src="https://i.postimg.cc/FFxVbz4B/Opnext-Style.png" 
                   alt="Logo" 
-                  className="h-full w-full object-cover scale-[2.2] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
+                  className="h-full w-full object-cover scale-[] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
                 />
               </div>
-              Top Men Fashion
+               Opnext Style
             </Link>
             <nav className="hidden md:flex items-center gap-6">
               <Link

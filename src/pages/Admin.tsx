@@ -185,7 +185,8 @@ export const Admin = () => {
         <div className="flex items-center gap-4">
           <div className="h-12 w-12 overflow-hidden rounded-xl bg-gray-50 flex items-center justify-center border border-gray-100 shadow-sm">
             <img 
-              src="https://i.postimg.cc/cCRxGvr3/Top-Men-Fashion-Logo-Only.png" 
+               src="https://i.postimg.cc/cCRxGvr3/Top-Men-Fashion-Logo-Only.png"
+               alt="Opnext Style logo"
               alt="Logo" 
               className="h-full w-full object-cover scale-[2.2] object-[center_10%] transform"
             />

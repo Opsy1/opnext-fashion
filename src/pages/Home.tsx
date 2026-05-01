@@ -261,9 +261,9 @@ export const Home = () => {
       <div id="about" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-24 border-t border-gray-100 mt-20">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-16 items-center">
           <div>
-            <h2 className="text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl mb-6">About Top Men Fashion</h2>
-            <p className="text-lg text-gray-500 mb-6 leading-relaxed">
-              Founded on the principles of quality, simplicity, and modern elegance, Top Men Fashion is your premium destination for curated essentials.
+            <h2 className="text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl mb-6">About Opnext Style</h2>
+            <p className="text-lg text-gray-600 max-w-2xl">
+              Founded on the principles of quality, simplicity, and modern elegance, Opnext Style is your premium destination for curated essentials.
             </p>
             <p className="text-lg text-gray-500 leading-relaxed mb-8">
               We believe that fashion should be effortless but significant. Every piece in our collection is carefully selected to empower your everyday life, combining timeless aesthetics with contemporary trends.

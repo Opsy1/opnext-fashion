@@ -145,7 +145,7 @@ export const CartDrawer = () => {
 
      cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-     const sellerPhoneNumber = '+2347069214993';
+     const sellerPhoneNumber = '+2348157332883'; // INSTRUCTION FOR USER: Change this to your real phone number with country code, no dashes or spaces
      const encodedText = encodeURIComponent(cartText);
      const whatsappUrl = `https://wa.me/${sellerPhoneNumber}?text=${encodedText}`;
 

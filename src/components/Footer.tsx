@@ -24,12 +24,12 @@ export function Footer() {
             <Link to="/" className="flex items-center gap-3 mb-4 group">
               <div className="h-14 w-14 overflow-hidden rounded-2xl bg-gray-50 flex items-center justify-center border border-gray-100/50 group-hover:border-gray-200 transition-colors">
                 <img 
-                  src="https://i.postimg.cc/cCRxGvr3/Top-Men-Fashion-Logo-Only.png" 
+                  src="https://i.postimg.cc/FFxVbz4B/Opnext-Style.png" 
                   alt="Logo" 
-                  className="h-full w-full object-cover scale-[2.2] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
+                  className="h-full w-full object-cover scale-[] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
                 />
               </div>
-              <span className="font-bold text-xl tracking-tight group-hover:text-black transition-colors">Top Men Fashion</span>
+               <span className="font-bold text-xl tracking-tight group-hover:text-black transition-colors">Opnext Style</span>
             </Link>
             <p className="text-gray-500 text-sm leading-relaxed mb-6">
               Curated fashion for the modern individual. We bring you the best styles, premium quality, and effortless elegance.
@@ -71,8 +71,8 @@ export function Footer() {
                 <Phone className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
                   {/* INSTRUCTION FOR USER: Change this phone number */}
-                  <a href="tel:+2347069214993" className="hover:text-black transition-colors">
-                    +2347069214993
+                  <a href="tel:+2348157332882" className="hover:text-black transition-colors">
+                    +234-815-733-2883
                   </a>
                 </span>
               </li>
@@ -80,9 +80,9 @@ export function Footer() {
                 <MapPin className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
                   {/* INSTRUCTION FOR USER: Change this to your real address */}
-                  3 Storey Building Opposite<br />
-                  Naomi Hospital, Ground Floor Shop 5&6,<br />
-                  Oke-Paadi Ogunpa Market Ibadan.
+                  Opposite Naomi Hospital,<br />
+                  Oke-Paadi Ogunpa Market Ibadan, Nigeria.<br />
+                  
                 </span>
               </li>
             </ul>
@@ -99,7 +99,7 @@ export function Footer() {
                 Example: href="https://instagram.com/yourbrand" 
               */}
               <a
-                href="#"
+                href="https://www.instagram.com/opnextstyle/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="bg-gray-50 p-2.5 rounded-full text-gray-600 hover:bg-black hover:text-white transition-all transform hover:scale-110"
@@ -108,7 +108,7 @@ export function Footer() {
                 <Instagram className="h-4 w-4" />
               </a>
               <a
-                href="https://www.tiktok.com/@ope_fayemi?is_from_webapp=1&sender_device=pc"
+                href="https://www.tiktok.com/@opnextstyle?is_from_webapp=1&sender_device=pc"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="bg-gray-50 p-2.5 rounded-full text-gray-600 hover:bg-black hover:text-white transition-all transform hover:scale-110"
@@ -125,7 +125,7 @@ export function Footer() {
 
         <div className="pt-8 border-t border-gray-100 flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="text-xs text-gray-400">
-            &copy; {new Date().getFullYear()} Top Men Fashion. All rights reserved.
+             &copy; {new Date().getFullYear()} Opnext Style. All rights reserved.
           </p>
           <div className="flex gap-4 text-xs text-gray-400">
             <Link to="#" className="hover:text-gray-900 transition-colors">Privacy Policy</Link>
