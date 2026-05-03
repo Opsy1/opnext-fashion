@@ -80,8 +80,8 @@ export function Footer() {
                 <MapPin className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
                   {/* INSTRUCTION FOR USER: Change this to your real address */}
-                  Opposite Naomi Hospital,<br />
-                  Oke-Paadi Ogunpa Market Ibadan, Nigeria.<br />
+                  Opposite Naomi Hospital, Inside<br />
+                  Lamlad Stores, Oke-Paadi<br/>Ogunpa Market Ibadan, Nigeria.<br />
                   
                 </span>
               </li>

@@ -33,6 +33,7 @@ export const Navbar = () => {
   const [isSignUp, setIsSignUp] = useState(false);
   const [isResetMode, setIsResetMode] = useState(false);
   const [email, setEmail] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -94,7 +95,12 @@ export const Navbar = () => {
     setLoading(true);
     try {
       if (isSignUp) {
-        await signUpWithEmail(email, password);
+        if (!phoneNumber) {
+          toast.error('Please enter your phone number');
+          setLoading(false);
+          return;
+        }
+        await signUpWithEmail(email, password, phoneNumber);
         toast.success('Successfully signed up!');
       } else {
         await loginWithEmail(email, password);
@@ -102,6 +108,7 @@ export const Navbar = () => {
       }
       setIsAuthOpen(false);
       setEmail('');
+      setPhoneNumber('');
       setPassword('');
       setIsResetMode(false);
     } catch (error: any) {
@@ -266,6 +273,20 @@ export const Navbar = () => {
                 className="bg-gray-50 border-gray-200"
               />
             </div>
+            {isSignUp && (
+              <div className="space-y-2">
+                <Label htmlFor="phoneNumber" className="font-semibold text-gray-700">Phone Number</Label>
+                <Input
+                  id="phoneNumber"
+                  type="tel"
+                  placeholder="+1 (555) 000-0000"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  required
+                  className="bg-gray-50 border-gray-200"
+                />
+              </div>
+            )}
             {!isResetMode && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">

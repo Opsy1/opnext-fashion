@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { getFirestore, doc, initializeFirestore, getDoc } from 'firebase/firestore';
+import { getFirestore, doc, initializeFirestore, getDoc, setDoc } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
 // TODO: Replace this with your actual Firebase configuration
@@ -45,10 +45,21 @@ export const loginWithEmail = async (email: string, password: string) => {
   }
 };
 
-export const signUpWithEmail = async (email: string, password: string) => {
+export const signUpWithEmail = async (email: string, password: string, phoneNumber?: string) => {
   try {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-    return userCredential.user;
+    const user = userCredential.user;
+    
+    // Create user document in Firestore with phone number
+    await setDoc(doc(db, 'users', user.uid), {
+      uid: user.uid,
+      email: user.email,
+      phoneNumber: phoneNumber || '',
+      createdAt: new Date().toISOString(),
+      lastLoginAt: new Date().toISOString(),
+    }, { merge: true });
+
+    return user;
   } catch (error) {
     console.error("Error signing up", error);
     throw error;

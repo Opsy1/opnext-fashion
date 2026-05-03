@@ -17,6 +17,7 @@ import { Orders } from './pages/Orders';
 import { ImageViewer } from './pages/ImageViewer';
 import { ShortImageRedirect } from './pages/ShortImageRedirect';
 import { Toaster } from './components/ui/sonner';
+import { WhatsAppCommunity } from './components/WhatsAppCommunity';
 
 export default function App() {
   return (
@@ -38,8 +39,9 @@ export default function App() {
             </main>
             <Footer />
             <CartDrawer />
+            <WhatsAppCommunity />
           </div>
-          <Toaster position="bottom-right" />
+          <Toaster position="bottom-left" />
         </Router>
       </CartProvider>
     </AuthProvider>
