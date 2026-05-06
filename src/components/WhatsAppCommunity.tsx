@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 
 export const WhatsAppCommunity = () => {
   // Replace this with the actual WhatsApp group link
-  const WHATSAPP_LINK = "https://chat.whatsapp.com/your-group-link";
+  const WHATSAPP_LINK = "https://chat.whatsapp.com/HL1phG95KJhDpJZuAPtz7v";
 
   return (
     <AnimatePresence>
@@ -11,7 +11,7 @@ export const WhatsAppCommunity = () => {
         href={WHATSAPP_LINK}
         target="_blank"
         rel="noopener noreferrer"
-        initial={{ opacity: 0, scale: 0.5, x: 20 }}
+        initial={{ opacity: 0, scale: 0.5, x: -20 }}
         animate={{ 
           opacity: 1, 
           scale: 1, 
@@ -28,7 +28,7 @@ export const WhatsAppCommunity = () => {
           boxShadow: "0 0 20px rgba(37, 211, 102, 0.4)"
         }}
         whileTap={{ scale: 0.95 }}
-        className="fixed bottom-6 right-6 z-[60] flex items-center gap-3 p-4 pl-4 pr-6 rounded-full 
+        className="fixed bottom-6 left-6 z-[60] flex items-center gap-3 p-4 pl-4 pr-6 rounded-full 
                    bg-[#25D366] text-white shadow-2xl backdrop-blur-sm group
                    transition-all duration-300 ease-out border border-white/20"
         id="whatsapp-community-button"

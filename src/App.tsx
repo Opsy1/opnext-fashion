@@ -41,7 +41,7 @@ export default function App() {
             <CartDrawer />
             <WhatsAppCommunity />
           </div>
-          <Toaster position="bottom-left" />
+          <Toaster position="bottom-right" />
         </Router>
       </CartProvider>
     </AuthProvider>
