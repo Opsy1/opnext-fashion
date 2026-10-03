@@ -422,7 +422,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
           <div className="relative w-full sm:w-72"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" /><Input value={posSearch} onChange={(event) => setPosSearch(event.target.value)} placeholder="Search products" className="pl-9" /></div>
         </div>
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="grid content-start grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          <div className="order-2 grid content-start grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:order-1">
             {products.filter((product) => product.status !== 'inactive' && (product.name.toLowerCase().includes(posSearch.toLowerCase()) || product.category.toLowerCase().includes(posSearch.toLowerCase()))).map((product) => {
               const inStock = product.status !== 'inactive' && !!product.variants?.length && product.variants.some((variant) => variant.stock > 0);
               return <button key={product.id} type="button" disabled={!inStock} onClick={() => { setPosProduct(product); setPosVariantId(''); setPosQuantity(1); }} className="overflow-hidden rounded-lg border border-gray-200 bg-white text-left transition-colors hover:border-gray-500 disabled:cursor-not-allowed disabled:opacity-50">
@@ -432,7 +432,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
             })}
           </div>
 
-          <aside className="sticky top-3 flex h-[65vh] min-h-[480px] max-h-[760px] flex-col border-t border-gray-200 pt-4 xl:top-4 xl:h-[calc(100vh-7rem)] xl:border-l xl:border-t-0 xl:pl-5 xl:pt-0">
+          <aside className="order-1 flex flex-col rounded-lg border border-gray-200 bg-gray-50 p-4 xl:order-2 xl:sticky xl:top-4 xl:h-[calc(100vh-7rem)] xl:rounded-none xl:border-0 xl:bg-transparent xl:p-0 xl:pl-5">
             <div className="shrink-0 border-b border-gray-200 pb-4">
               <div className="mb-3 flex items-center justify-between"><h3 className="font-bold text-gray-900">Sale cart</h3><span className="text-sm text-gray-500">{manualLines.reduce((sum, line) => sum + line.quantity, 0)} items</span></div>
               <form onSubmit={submitManualSale} className="space-y-3">
@@ -442,7 +442,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                 <Button type="submit" disabled={busy || manualLines.length === 0 || paymentDetails.enabledPaymentMethods.length === 0} className="h-11 w-full bg-black text-white hover:bg-gray-800">{busy ? 'Saving sale...' : 'Complete sale'}</Button>
               </form>
             </div>
-            {manualLines.length === 0 ? <div className="flex flex-1 items-center justify-center text-center text-sm text-gray-500">Choose a product to start this sale.</div> : <div className="min-h-0 flex-1 divide-y divide-gray-100 overflow-y-auto">
+            {manualLines.length === 0 ? <div className="flex flex-1 items-center justify-center py-6 text-center text-sm text-gray-500">Choose a product to start this sale.</div> : <div className="max-h-[45vh] min-h-0 flex-1 divide-y divide-gray-100 overflow-y-auto xl:max-h-none">
               {manualLines.map((line, index) => <div key={`${line.productId}-${line.variantId}-${index}`} className="flex gap-3 py-3">
                 <img src={line.imageUrl || ''} alt={line.name} className="h-16 w-14 shrink-0 rounded-md bg-gray-100 object-cover" />
                 <div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><div><p className="line-clamp-1 text-sm font-semibold text-gray-900">{line.name}</p><p className="text-xs text-gray-500">{line.variantLabel || 'Standard'}</p></div><button type="button" aria-label="Remove item" onClick={() => setManualLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} className="p-1 text-gray-400 hover:text-red-600"><Trash2 className="h-4 w-4" /></button></div>

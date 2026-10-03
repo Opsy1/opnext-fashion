@@ -10,7 +10,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/dialog';
-import { Plus, Pencil, Trash2, Box, Tag, RefreshCw, ClipboardList, BarChart3, ShoppingCart, CreditCard, Users, LayoutDashboard, Truck, Store, Contact, FileText, Settings, Landmark } from 'lucide-react';
+import { Plus, Pencil, Trash2, Box, Tag, RefreshCw, ClipboardList, BarChart3, ShoppingCart, CreditCard, Users, LayoutDashboard, Truck, Store, Contact, FileText, Settings, Landmark, Menu, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { getImageViewerPath } from '../lib/utils';
 import { AdminOperations } from '../components/AdminOperations';
@@ -21,6 +21,7 @@ type AdminSection = 'overview' | 'orders' | 'inventory' | 'purchases' | 'sales' 
 export const Admin = () => {
   const { user, isAdmin, canAccessAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<AdminSection>(canAccessAdmin && !isAdmin ? 'orders' : 'overview');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -55,6 +56,20 @@ export const Admin = () => {
   useEffect(() => {
     fetchProducts();
   }, []);
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sidebarOpen]);
 
   const fetchProducts = async () => {
     try {
@@ -355,12 +370,15 @@ export const Admin = () => {
 
   return (
     <div className="flex min-h-screen flex-1 bg-[#f4f5f4]">
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-gray-200 bg-white md:flex">
+      {sidebarOpen && <button type="button" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} className="fixed inset-0 z-40 bg-black/40 md:hidden" />}
+
+      <aside id="admin-sidebar" className={`fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white transition-transform duration-200 md:sticky md:top-0 md:z-auto md:h-screen md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex h-20 items-center gap-3 border-b border-gray-100 px-5">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-100 bg-white p-1">
             <img src="https://i.postimg.cc/6qp3stQK/Opnext-Style2.png" alt="Opnext Style logo" className="h-full w-full object-contain" />
           </div>
-          <div><p className="text-sm font-bold text-gray-900">Opnext Style</p><p className="text-xs text-gray-500">{isAdmin ? 'Manager workspace' : 'Store operations'}</p></div>
+          <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-gray-900">Opnext Style</p><p className="truncate text-xs text-gray-500">{isAdmin ? 'Manager workspace' : 'Store operations'}</p></div>
+          <button type="button" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} className="-mr-2 p-2 text-gray-500 hover:text-gray-900 md:hidden"><X className="h-5 w-5" /></button>
         </div>
         <nav aria-label="Admin sections" className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
           {navigationGroups.map((group) => <div key={group.label}>
@@ -368,7 +386,7 @@ export const Admin = () => {
             <div className="space-y-1">{group.items.map((item) => {
               const Icon = item.icon;
               const isUnavailable = unavailableSections.includes(item.id);
-              return <button key={item.id} type="button" onClick={() => setActiveTab(item.id)} aria-current={activeTab === item.id ? 'page' : undefined} aria-disabled={isUnavailable || undefined} className={`flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-left text-sm transition-colors ${activeTab === item.id ? 'bg-gray-900 font-semibold text-white' : isUnavailable ? 'text-gray-400 hover:bg-gray-50 hover:text-gray-600' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'}`}><Icon className="h-4 w-4 shrink-0" /><span className="flex-1">{item.label}</span>{isUnavailable && <span className="text-[10px]">Soon</span>}</button>;
+              return <button key={item.id} type="button" onClick={() => { setActiveTab(item.id); setSidebarOpen(false); }} aria-current={activeTab === item.id ? 'page' : undefined} aria-disabled={isUnavailable || undefined} className={`flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-left text-sm transition-colors ${activeTab === item.id ? 'bg-gray-900 font-semibold text-white' : isUnavailable ? 'text-gray-400 hover:bg-gray-50 hover:text-gray-600' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'}`}><Icon className="h-4 w-4 shrink-0" /><span className="flex-1">{item.label}</span>{isUnavailable && <span className="text-[10px]">Soon</span>}</button>;
             })}</div>
           </div>)}
         </nav>
@@ -376,29 +394,23 @@ export const Admin = () => {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-      <header className="flex h-16 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-4">
-          <div>
-            <h1 className="text-lg font-bold leading-tight text-gray-900">{activeSectionLabel}</h1>
+      <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center gap-3">
+          <button type="button" aria-label="Open navigation" aria-expanded={sidebarOpen} aria-controls="admin-sidebar" onClick={() => setSidebarOpen((open) => !open)} className="-ml-2 shrink-0 p-2 text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 md:hidden"><Menu className="h-5 w-5" /></button>
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-bold leading-tight text-gray-900">{activeSectionLabel}</h1>
             <p className="hidden text-xs text-gray-500 sm:block">{isAdmin ? 'Manager console' : 'Order fulfillment console'}</p>
           </div>
         </div>
-        <div className="flex items-center gap-3 text-sm font-medium">
-          <span className="hidden text-gray-600 sm:inline-block">{user.email}</span>
+        <div className="flex shrink-0 items-center gap-3 text-sm font-medium">
+          <span className="hidden truncate text-gray-600 sm:inline-block">{user.email}</span>
           <div className="flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-gray-100 font-bold text-gray-900">
             {user.email?.charAt(0).toUpperCase() || 'U'}
           </div>
         </div>
       </header>
 
-      <nav aria-label="Admin sections" className="flex gap-1 overflow-x-auto border-b border-gray-200 bg-white px-3 md:hidden">
-        {navigationGroups.flatMap((group) => group.items).map((item) => {
-          const Icon = item.icon;
-          return <button key={item.id} type="button" onClick={() => setActiveTab(item.id)} aria-current={activeTab === item.id ? 'page' : undefined} className={`inline-flex h-11 shrink-0 items-center gap-2 border-b-2 px-3 text-sm ${activeTab === item.id ? 'border-gray-900 font-semibold text-gray-900' : 'border-transparent text-gray-500'}`}><Icon className="h-4 w-4" />{item.label}</button>;
-        })}
-      </nav>
-
-      <main className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 overflow-y-auto px-4 py-6 pb-24 sm:px-6 lg:px-8">
+      <main className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
         {unavailableSections.includes(activeTab) && <section className="rounded-lg border border-dashed border-gray-300 bg-white px-6 py-16 text-center"><h2 className="text-lg font-semibold text-gray-900">{activeSectionLabel}</h2><p className="mt-2 text-sm text-gray-500">This section is not available yet.</p></section>}
 
         {/* Stats Section */}
