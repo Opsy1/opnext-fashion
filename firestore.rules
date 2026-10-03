@@ -1,10 +1,14 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Allow admins full access
+    // Keep authorization aligned with AuthContext's configured admin account.
     function isAdmin() {
-      return request.auth != null && 
-             request.auth.token.admin == true;
+      return request.auth != null &&
+        (request.auth.token.email == 'opefayemi1@gmail.com' || request.auth.token.manager == true);
+    }
+
+    function isStaff() {
+      return isAdmin() || (request.auth != null && request.auth.token.attendant == true);
     }
 
     // Allow authenticated users to read products
@@ -14,8 +18,8 @@ service cloud.firestore {
 
     // Products collection rules
     match /products/{productId} {
-      // Any authenticated user can read products
-      allow read: if isAuthenticated();
+      // Product catalog details are public storefront data.
+      allow read: if true;
       
       // Only admins can create, update, or delete products
       allow create, update, delete: if isAdmin();
@@ -24,14 +28,41 @@ service cloud.firestore {
     // Orders collection rules
     match /orders/{orderId} {
       // Users can read their own orders
-      allow read: if isAuthenticated() && 
-                  (resource.data.userId == request.auth.uid || isAdmin());
+      allow read: if isAuthenticated() &&
+          (resource.data.userId == request.auth.uid || isStaff());
       
       // Any authenticated user can create orders
       allow create: if isAuthenticated();
       
-      // Only admins can update/delete orders
-      allow update, delete: if isAdmin();
+      // Managers have full order access. Attendants may update fulfillment only.
+      allow update: if isAdmin() || (
+        request.auth != null && request.auth.token.attendant == true &&
+        resource.data.status == 'processing' &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.paymentStatus == resource.data.paymentStatus &&
+        request.resource.data.saleId == resource.data.saleId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'fulfillmentStatus', 'updatedAt', 'updatedBy'
+        ]) &&
+        request.resource.data.fulfillmentStatus in ['packing', 'dispatched', 'delivered']
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /sales/{saleId} {
+      allow read, create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /storeSettings/{settingId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /staff/{staffId} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // Users collection rules

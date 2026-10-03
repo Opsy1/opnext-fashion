@@ -27,7 +27,7 @@ import {
 import { loginWithEmail, signUpWithEmail, resetPassword, loginWithGoogle } from '../lib/firebase';
 
 export const Navbar = () => {
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout, canAccessAdmin } = useAuth();
   const { items, setIsCartOpen } = useCart();
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
@@ -190,7 +190,7 @@ export const Navbar = () => {
                     <History className="mr-2 h-4 w-4" />
                     <span>My Orders</span>
                   </DropdownMenuItem>
-                  {isAdmin && (
+                  {canAccessAdmin && (
                     <>
                       <DropdownMenuItem onClick={() => navigate('/admin')} className="cursor-pointer flex items-center w-full">
                         <Settings className="mr-2 h-4 w-4" />

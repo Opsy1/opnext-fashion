@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { collection, getDocs, addDoc, deleteDoc, doc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
-import { Product, ProductVariation } from '../types';
+import { Product, ProductVariation, ProductVariant } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { Navigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
@@ -10,12 +10,14 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/dialog';
-import { Plus, Pencil, Trash2, ShieldCheck, Box, Tag, RefreshCw } from 'lucide-react';
+import { Plus, Pencil, Trash2, Box, Tag, RefreshCw, ClipboardList, BarChart3, ShoppingCart, CreditCard, Users, LayoutDashboard } from 'lucide-react';
 import { toast } from 'sonner';
 import { getImageViewerPath } from '../lib/utils';
+import { AdminOperations } from '../components/AdminOperations';
 
 export const Admin = () => {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, canAccessAdmin } = useAuth();
+  const [activeTab, setActiveTab] = useState<'overview' | 'orders' | 'inventory' | 'sales' | 'pos' | 'payments' | 'staff'>(canAccessAdmin && !isAdmin ? 'orders' : 'overview');
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -23,6 +25,14 @@ export const Admin = () => {
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imagesToDelete, setImagesToDelete] = useState<string[]>([]);
+
+  const totalStock = products.reduce((sum, product) => sum + (product.variants?.length
+    ? product.variants.reduce((variantSum, variant) => variantSum + Math.max(0, Number(variant.stock) || 0), 0)
+    : Math.max(0, Number(product.stock) || 0)), 0);
+  const skuCount = products.reduce((sum, product) => sum + (product.variants?.length || 1), 0);
+  const outOfStockCount = products.filter((product) => product.variants?.length
+    ? product.variants.every((variant) => Number(variant.stock) <= 0)
+    : (product.hasOwnProperty('isAvailable') ? !product.isAvailable : product.stock === 0)).length;
 
   const [formData, setFormData] = useState({
     name: '',
@@ -32,7 +42,8 @@ export const Admin = () => {
     images: [] as string[],
     category: '',
     isAvailable: true,
-    variations: [] as ProductVariation[]
+    variations: [] as ProductVariation[],
+    variants: [] as ProductVariant[]
   });
 
   useEffect(() => {
@@ -115,10 +126,22 @@ export const Admin = () => {
         imageUrl: finalImageUrl,
         images: finalImages,
         category: formData.category,
-        stock: formData.isAvailable ? 1 : 0,
-        isAvailable: formData.isAvailable,
+        stock: formData.variants.length > 0
+          ? formData.variants.reduce((sum, variant) => sum + Math.max(0, Number(variant.stock) || 0), 0)
+          : (formData.isAvailable ? 1 : 0),
+        isAvailable: formData.variants.length > 0
+          ? formData.variants.some((variant) => Number(variant.stock) > 0)
+          : formData.isAvailable,
         createdAt: editingProduct ? (editingProduct.createdAt || Date.now()) : Date.now(),
-        variations: formData.variations
+        variations: formData.variants.length > 0 ? [] : formData.variations,
+        variants: formData.variants.map((variant) => ({
+          id: variant.id || crypto.randomUUID(),
+          label: variant.label.trim() || [variant.size, variant.color].filter(Boolean).join(' / ') || 'Standard',
+          size: variant.size?.trim() || '',
+          color: variant.color?.trim() || '',
+          stock: Math.max(0, Math.floor(Number(variant.stock) || 0)),
+          priceModifier: Number(variant.priceModifier) || 0,
+        }))
       };
 
       if (editingProduct) {
@@ -193,7 +216,8 @@ export const Admin = () => {
       images: product.images && product.images.length > 0 ? product.images : (product.imageUrl ? [product.imageUrl] : []),
       category: product.category,
       isAvailable: product.isAvailable ?? product.stock > 0,
-      variations: product.variations || []
+      variations: product.variations || [],
+      variants: product.variants || []
     });
     setImagesToDelete([]);
     setIsDialogOpen(true);
@@ -209,13 +233,14 @@ export const Admin = () => {
       images: [],
       category: '',
       isAvailable: true,
-      variations: []
+      variations: [],
+      variants: []
     });
     setImageFiles([]);
     setImagesToDelete([]);
   };
 
-  if (!user || !isAdmin) {
+  if (!user || !canAccessAdmin) {
     return <Navigate to="/" />;
   }
 
@@ -232,7 +257,7 @@ export const Admin = () => {
           </div>
           <div>
             <h1 className="text-lg font-bold text-gray-900 leading-tight">Admin Console</h1>
-            <p className="text-xs text-gray-500 font-medium">Manage your store resources</p>
+            <p className="text-xs text-gray-500 font-medium">{isAdmin ? 'Manager console' : 'Order fulfillment console'}</p>
           </div>
         </div>
         <div className="flex items-center gap-4 text-sm font-medium">
@@ -243,19 +268,32 @@ export const Admin = () => {
         </div>
       </header>
 
-      <div className="p-8 max-w-7xl mx-auto w-full flex flex-col gap-8 overflow-y-auto pb-24">
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 overflow-y-auto px-4 pb-24 py-6 sm:px-6 lg:px-8">
+
+        <nav aria-label="Admin sections" className="flex gap-1 overflow-x-auto border-b border-gray-200">
+          {(isAdmin ? [
+            { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+            { id: 'orders', label: 'Orders', icon: ClipboardList },
+            { id: 'inventory', label: 'Inventory', icon: Box },
+            { id: 'sales', label: 'Sales', icon: BarChart3 },
+            { id: 'pos', label: 'Walk-in sale', icon: ShoppingCart },
+            { id: 'payments', label: 'Payments', icon: CreditCard },
+            { id: 'staff', label: 'Staff', icon: Users },
+          ] : [{ id: 'orders', label: 'Orders', icon: ClipboardList }]).map((tab) => {
+            const Icon = tab.icon;
+            return <button key={tab.id} type="button" onClick={() => setActiveTab(tab.id as typeof activeTab)} aria-current={activeTab === tab.id ? 'page' : undefined} className={`inline-flex h-12 shrink-0 items-center gap-2 border-b-2 px-3 text-sm font-medium transition-colors ${activeTab === tab.id ? 'border-gray-900 text-gray-900' : 'border-transparent text-gray-500 hover:text-gray-900'}`}><Icon className="h-4 w-4" />{tab.label}</button>;
+          })}
+        </nav>
 
         {/* Stats Section */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        {isAdmin && activeTab === 'overview' && <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
             <div className="flex justify-between items-start mb-4">
-              <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Total Revenue</div>
+              <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Units In Stock</div>
               <div className="p-2 bg-green-50 rounded-lg text-green-600"><Tag className="h-4 w-4" /></div>
             </div>
-            <div className="text-3xl font-extrabold text-gray-900">₦142,504</div>
-            <div className="mt-2 flex items-center text-sm font-medium text-green-600">
-              <span className="text-green-500 mr-1">+14.5%</span> from last month
-            </div>
+            <div className="text-3xl font-extrabold text-gray-900">{totalStock.toLocaleString()}</div>
+            <div className="mt-2 text-sm font-medium text-gray-400">Across all product variants</div>
           </div>
 
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
@@ -264,7 +302,7 @@ export const Admin = () => {
               <div className="p-2 bg-blue-50 rounded-lg text-blue-600"><Box className="h-4 w-4" /></div>
             </div>
             <div className="text-3xl font-extrabold text-gray-900">{products.length}</div>
-            <div className="mt-2 text-sm font-medium text-gray-400">Total active SKUs</div>
+            <div className="mt-2 text-sm font-medium text-gray-400">{skuCount} size/color SKUs</div>
           </div>
 
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
@@ -284,13 +322,16 @@ export const Admin = () => {
               <div className="p-2 bg-orange-50 rounded-lg text-orange-600"><Box className="h-4 w-4" /></div>
             </div>
             <div className="text-3xl font-extrabold text-gray-900">
-              {products.filter(p => p.hasOwnProperty('isAvailable') ? !p.isAvailable : p.stock === 0).length}
+              {outOfStockCount}
             </div>
             <div className="mt-2 text-sm font-medium text-orange-500">Items unavailable</div>
           </div>
-        </div>
+        </div>}
+
+        <AdminOperations products={products} operatorId={user.uid} isManager={isAdmin} activeTab={activeTab} onInventoryChanged={fetchProducts} />
 
         {/* Inventory Table Section */}
+        {isAdmin && activeTab === 'inventory' && <>
         <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
           <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row justify-between items-center bg-white gap-4">
             <div>
@@ -327,12 +368,13 @@ export const Admin = () => {
                         <Input id="price" name="price" type="number" step="0.01" min="0" value={formData.price} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="0.00" />
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="isAvailable" className="text-sm font-semibold text-gray-700">Availability</Label>
+                        <Label htmlFor="isAvailable" className="text-sm font-semibold text-gray-700">{formData.variants.length ? 'Availability (from variant stock)' : 'Availability'}</Label>
                         <select
                           id="isAvailable"
                           name="isAvailable"
                           value={formData.isAvailable ? 'true' : 'false'}
                           onChange={(e) => setFormData({ ...formData, isAvailable: e.target.value === 'true' })}
+                          disabled={formData.variants.length > 0}
                           required
                           className="flex h-11 w-full items-center justify-between rounded-xl border border-input bg-white px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-black focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -344,6 +386,34 @@ export const Admin = () => {
                     <div className="space-y-2">
                       <Label htmlFor="category" className="text-sm font-semibold text-gray-700">Category</Label>
                       <Input id="category" name="category" value={formData.category} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="e.g. Accessories" />
+                    </div>
+                    <div className="space-y-3">
+                      <div>
+                        <Label className="text-sm font-semibold text-gray-700">Variant inventory</Label>
+                        <p className="text-xs text-gray-500 mt-1">Add one row for each combination you sell. Stock is tracked separately for every size and color.</p>
+                      </div>
+                      {formData.variants.map((variant, index) => (
+                        <div key={variant.id || index} className="grid grid-cols-2 gap-3 rounded-xl border border-gray-200 bg-white p-3 sm:grid-cols-[1fr_1fr_90px_auto] sm:items-end">
+                          <div className="space-y-1">
+                            <Label className="text-xs text-gray-500">Size</Label>
+                            <Input value={variant.size || ''} placeholder="Small" onChange={(e) => setFormData((prev) => ({ ...prev, variants: prev.variants.map((item, itemIndex) => itemIndex === index ? { ...item, size: e.target.value } : item) }))} />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs text-gray-500">Color</Label>
+                            <Input value={variant.color || ''} placeholder="Black" onChange={(e) => setFormData((prev) => ({ ...prev, variants: prev.variants.map((item, itemIndex) => itemIndex === index ? { ...item, color: e.target.value } : item) }))} />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs text-gray-500">Quantity</Label>
+                            <Input type="number" min="0" step="1" value={variant.stock} onChange={(e) => setFormData((prev) => ({ ...prev, variants: prev.variants.map((item, itemIndex) => itemIndex === index ? { ...item, stock: Number(e.target.value) } : item) }))} />
+                          </div>
+                          <Button type="button" variant="ghost" size="icon" aria-label="Remove variant" onClick={() => setFormData((prev) => ({ ...prev, variants: prev.variants.filter((_, itemIndex) => itemIndex !== index) }))} className="h-10 w-10 text-red-500 hover:bg-red-50">
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      ))}
+                      <Button type="button" variant="outline" size="sm" onClick={() => setFormData((prev) => ({ ...prev, variants: [...prev.variants, { id: crypto.randomUUID(), label: '', size: '', color: '', stock: 0 }] }))}>
+                        <Plus className="h-4 w-4 mr-2" /> Add size/color stock
+                      </Button>
                     </div>
                     <div className="space-y-2">
                       <Label className="text-sm font-semibold text-gray-700">Variations (optional)</Label>
@@ -498,19 +568,22 @@ export const Admin = () => {
                           <div>
                             <p className="font-semibold text-gray-900 text-sm line-clamp-1">{product.name}</p>
                             <p className="text-xs text-gray-500 mt-0.5 line-clamp-1 md:hidden">{product.category}</p>
+                            {!!product.variants?.length && <p className="mt-1 max-w-[260px] text-xs text-gray-500">{product.variants.map((variant) => `${variant.label || [variant.size, variant.color].filter(Boolean).join(' / ')}: ${variant.stock}`).join(' · ')}</p>}
                           </div>
                         </div>
                       </TableCell>
                       <TableCell className="py-4 px-6 text-sm text-gray-500 hidden md:table-cell">{product.category}</TableCell>
                       <TableCell className="py-4 px-6 text-right font-medium text-gray-900 text-sm">₦{product.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                       <TableCell className="py-4 px-6 text-center">
-                        {(product.hasOwnProperty('isAvailable') ? product.isAvailable : product.stock > 0) ? (
-                          <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-100">
-                            In Stock
+                        {(product.variants?.length ? product.variants.some((variant) => variant.stock > 0) : (product.hasOwnProperty('isAvailable') ? product.isAvailable : product.stock > 0)) ? (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-100">In Stock</span>
+                            <span className="text-xs text-gray-500">{product.variants?.length ? product.variants.reduce((sum, variant) => sum + (Number(variant.stock) || 0), 0) : product.stock} units{product.variants?.length ? ` · ${product.variants.length} variants` : ''}</span>
                           </div>
                         ) : (
-                          <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-200">
-                            Out of Stock
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-600 border border-gray-200">Out of Stock</span>
+                            {product.variants?.length ? <span className="text-xs text-gray-500">{product.variants.length} variants</span> : null}
                           </div>
                         )}
                       </TableCell>
@@ -531,6 +604,7 @@ export const Admin = () => {
             </Table>
           </div>
         </div>
+        </>}
       </div>
     </div>
   );

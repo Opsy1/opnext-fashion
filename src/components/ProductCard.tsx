@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ShoppingCart, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
-import { Product } from '../types';
+import { Product, ProductVariant } from '../types';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from './ui/button';
@@ -23,13 +23,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const { user } = useAuth();
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
+  const [selectedVariantId, setSelectedVariantId] = useState('');
   const productImages = product.images && product.images.length > 0
     ? product.images
     : [product.imageUrl];
 
-  const isAvailable = product.hasOwnProperty('isAvailable')
-    ? product.isAvailable
-    : product.stock > 0;
+  const isAvailable = product.variants?.length
+    ? product.variants.some((variant) => variant.stock > 0)
+    : (product.hasOwnProperty('isAvailable') ? product.isAvailable : product.stock > 0);
 
   const nextImage = () => setCurrentImageIndex((prev) => (prev + 1) % productImages.length);
   const prevImage = () => setCurrentImageIndex((prev) => (prev - 1 + productImages.length) % productImages.length);
@@ -40,11 +41,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       return;
     }
 
-    addToCart(product, []);
-    if (product.variations && product.variations.length > 0) {
-      toast.success('Added to cart. Select the product variation in your cart before checkout.');
+    if (product.variants?.length) {
+      const selectedVariant = product.variants.find((variant) => variant.id === selectedVariantId);
+      if (!selectedVariant || selectedVariant.stock <= 0) {
+        setIsQuickViewOpen(true);
+        toast.error('Choose an in-stock size and color first.');
+        return;
+      }
+      addToCart(product, [], selectedVariant);
     } else {
-      toast.success('Added to cart.');
+      addToCart(product, []);
     }
     setIsQuickViewOpen(false);
   };
@@ -147,6 +153,28 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 <p className="text-sm md:text-base text-gray-500 leading-relaxed font-light">
                   {product.description}
                 </p>
+                {!!product.variants?.length && (
+                  <div className="mt-5 space-y-2">
+                    <p className="text-sm font-medium text-gray-900">Size, color, and availability</p>
+                    <div className="grid grid-cols-1 gap-2">
+                      {product.variants.map((variant: ProductVariant) => (
+                        <button
+                          key={variant.id}
+                          type="button"
+                          disabled={variant.stock <= 0}
+                          onClick={() => setSelectedVariantId(variant.id)}
+                          className={`flex min-h-11 items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm ${
+                            variant.stock <= 0 ? 'cursor-not-allowed border-gray-100 bg-gray-50 text-gray-400' :
+                            selectedVariantId === variant.id ? 'border-black bg-gray-50 text-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-500'
+                          }`}
+                        >
+                          <span>{variant.label || [variant.size, variant.color].filter(Boolean).join(' / ') || 'Standard'}</span>
+                          <span className="shrink-0 text-xs">{variant.stock > 0 ? `${variant.stock} available` : 'Sold out'}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               
               <div className="mt-auto pt-4 md:pt-8 border-t border-gray-100 pb-4 md:pb-0">

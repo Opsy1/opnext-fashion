@@ -4,6 +4,15 @@ export interface ProductVariation {
   priceModifier?: number;
 }
 
+export interface ProductVariant {
+  id: string;
+  label: string;
+  size?: string;
+  color?: string;
+  stock: number;
+  priceModifier?: number;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -16,6 +25,7 @@ export interface Product {
   isAvailable?: boolean;
   createdAt?: number;
   variations?: ProductVariation[];
+  variants?: ProductVariant[];
 }
 
 export interface CartItem {
@@ -23,5 +33,6 @@ export interface CartItem {
   product: Product;
   quantity: number;
   selectedVariations?: ProductVariation[];
+  selectedVariant?: ProductVariant;
   selectedImage?: string;
 }

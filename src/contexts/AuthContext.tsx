@@ -3,10 +3,16 @@ import { User, onAuthStateChanged } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 import { auth, db, logout } from '../lib/firebase';
 
+export type StaffRole = 'customer' | 'attendant' | 'manager';
+
 interface AuthContextType {
   user: User | null;
   loading: boolean;
   logout: () => Promise<void>;
+  role: StaffRole;
+  isManager: boolean;
+  isAttendant: boolean;
+  canAccessAdmin: boolean;
   isAdmin: boolean;
 }
 
@@ -19,15 +25,25 @@ interface AuthProviderProps {
 export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProviderProps) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [role, setRole] = useState<StaffRole>('customer');
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
-      
+
       if (currentUser) {
+        const token = await currentUser.getIdTokenResult(true);
+        const storedRole = token.claims.manager === true
+          ? 'manager'
+          : token.claims.attendant === true
+            ? 'attendant'
+            : undefined;
+        setRole(currentUser.email === 'opefayemi1@gmail.com'
+          ? 'manager'
+          : (storedRole === 'manager' || storedRole === 'attendant' ? storedRole : 'customer'));
         try {
-          // Save or update user data in Firestore every time they log in
-          await setDoc(doc(db, 'users', currentUser.uid), {
+          const userRef = doc(db, 'users', currentUser.uid);
+          await setDoc(userRef, {
             uid: currentUser.uid,
             email: currentUser.email,
             displayName: currentUser.displayName || '',
@@ -37,19 +53,26 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
         } catch (error) {
           console.error("Error saving user data to Firestore:", error);
         }
+      } else {
+        setRole('customer');
       }
-      
       setLoading(false);
     });
 
     return () => unsubscribe();
   }, []);
 
+  const isManager = user?.email === 'opefayemi1@gmail.com' || role === 'manager';
+  const isAttendant = role === 'attendant';
   const value = {
     user,
     loading,
     logout,
-    isAdmin: user?.email === 'opefayemi1@gmail.com', 
+    role,
+    isManager,
+    isAttendant,
+    canAccessAdmin: isManager || isAttendant,
+    isAdmin: isManager,
   };
 
   return (

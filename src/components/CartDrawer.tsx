@@ -7,7 +7,7 @@ import { ProductVariation, CartItem } from '../types';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
 import { createShortImageLink, getImageViewerPath, getProductImageSources } from '../lib/utils';
-import { collection, addDoc } from 'firebase/firestore';
+import { collection, addDoc, doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   Sheet,
@@ -33,6 +33,9 @@ export const CartDrawer = () => {
   const { user } = useAuth();
   const [editingVariationsFor, setEditingVariationsFor] = useState<string | null>(null);
   const [tempVariations, setTempVariations] = useState<ProductVariation[]>([]);
+  const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [paymentDetails, setPaymentDetails] = useState({ bankName: '', accountName: '', accountNumber: '' });
 
   const getMissingVariationNames = (item: CartItem, selectedVariations = item.selectedVariations || []) => {
     const requiredVariations = item.product.variations || [];
@@ -43,7 +46,11 @@ export const CartDrawer = () => {
   };
 
   const itemsMissingVariations = items.filter((item) => getMissingVariationNames(item).length > 0);
+  const itemsMissingVariants = items.filter((item) => item.product.variants?.length && (
+    !item.selectedVariant || item.selectedVariant.stock < item.quantity
+  ));
   const hasMissingVariations = itemsMissingVariations.length > 0;
+  const hasCheckoutIssues = hasMissingVariations || itemsMissingVariants.length > 0;
   const editingItem = items.find((item) => item.id === editingVariationsFor) || null;
 
   const openVariationEditor = (item: CartItem) => {
@@ -73,7 +80,7 @@ export const CartDrawer = () => {
   };
 
   const getItemPrice = (item: CartItem) => {
-    let itemPrice = item.product.price;
+    let itemPrice = item.product.price + (item.selectedVariant?.priceModifier || 0);
 
     if (item.selectedVariations) {
       item.selectedVariations.forEach((variation) => {
@@ -86,72 +93,102 @@ export const CartDrawer = () => {
     return itemPrice;
   };
 
-    const startCheckout = async () => {
-     if (items.length === 0) return;
+  const startCheckout = async () => {
+    if (items.length === 0) return;
+    if (itemsMissingVariations.length > 0) {
+      const firstItem = itemsMissingVariations[0];
+      const missingNames = getMissingVariationNames(firstItem);
+      toast.error(`${firstItem.product.name} requires ${missingNames.join(', ')}. Please select the variation in your cart.`);
+      openVariationEditor(firstItem);
+      return;
+    }
 
-     if (itemsMissingVariations.length > 0) {
-       const firstItemMissingVariations = itemsMissingVariations[0];
-       const missingVariationNames = getMissingVariationNames(firstItemMissingVariations);
+    const invalidVariantItem = items.find((item) => item.product.variants?.length && (
+      !item.selectedVariant ||
+      !item.product.variants.some((variant) => variant.id === item.selectedVariant?.id && variant.stock >= item.quantity)
+    ));
+    if (invalidVariantItem) {
+      toast.error(`${invalidVariantItem.product.name} needs an available size/color selection with enough stock.`);
+      return;
+    }
 
-       toast.error(
-         `${firstItemMissingVariations.product.name} requires ${missingVariationNames.join(', ')}. Please select the variation in your cart.`
-       );
-       openVariationEditor(firstItemMissingVariations);
-       return;
-     }
+    try {
+      const settings = await getDoc(doc(db, 'storeSettings', 'payment'));
+      if (settings.exists()) {
+        const data = settings.data();
+        setPaymentDetails({ bankName: data.bankName || '', accountName: data.accountName || '', accountNumber: data.accountNumber || '' });
+      } else {
+        setPaymentDetails({ bankName: '', accountName: '', accountNumber: '' });
+      }
+      setIsCartOpen(false);
+      setPaymentDialogOpen(true);
+    } catch (error) {
+      console.error('Failed to load payment details:', error);
+      toast.error('Could not load payment instructions. Please try again.');
+    }
+  };
 
-     setIsCartOpen(false);
+  const submitOrder = async () => {
+    const whatsappWindow = window.open('about:blank', '_blank');
+    if (!whatsappWindow) {
+      toast.error('Allow pop-ups to continue to WhatsApp.');
+      return;
+    }
+    setSubmittingOrder(true);
+    try {
+      const order = await addDoc(collection(db, 'orders'), {
+        userId: user?.uid || 'guest',
+        email: user?.email || '',
+        items: items.map((item) => ({
+          productId: item.product.id || 'unknown',
+          name: item.product.name || 'Unknown Product',
+          price: getItemPrice(item) || 0,
+          quantity: item.quantity || 1,
+          imageUrl: item.selectedImage || item.product.imageUrl || null,
+          variantId: item.selectedVariant?.id || null,
+          variantLabel: item.selectedVariant?.label || null,
+          size: item.selectedVariant?.size || null,
+          color: item.selectedVariant?.color || null,
+          variations: (item.selectedVariations || []).map((variation) => ({
+            name: variation.name,
+            value: variation.value,
+            priceModifier: variation.priceModifier ?? null,
+          })),
+        })),
+        total,
+        paymentMethod: 'bank_transfer',
+        paymentStatus: 'awaiting_confirmation',
+        createdAt: new Date(),
+        status: 'pending',
+      });
 
-     try {
-       const orderData = {
-         userId: user?.uid || 'guest',
-         items: items.map(item => ({
-           productId: item.product.id || 'unknown',
-           name: item.product.name || 'Unknown Product',
-           price: getItemPrice(item) || 0,
-           quantity: item.quantity || 1,
-           imageUrl: item.selectedImage || item.product.imageUrl || null,
-           variations: (item.selectedVariations || []).map(v => ({
-             name: v.name,
-             value: v.value,
-             priceModifier: v.priceModifier ?? null
-           }))
-         })),
-         total,
-         createdAt: new Date(),
-         status: 'pending'
-       };
-       await addDoc(collection(db, 'orders'), orderData);
-     } catch (error) {
-       console.error('Failed to save order to database:', error);
-       toast.error('Warning: Could not save order history, but you can still checkout.');
-     }
+      let cartText = `*New Order Request*\n\nOrder reference: ${order.id}\nPayment: Bank transfer (awaiting confirmation)\n\n`;
+      items.forEach((item) => {
+        const itemPrice = getItemPrice(item);
+        const variantText = item.selectedVariant?.label ? ` - ${item.selectedVariant.label}` : '';
+        cartText += `${BULLET_SYMBOL} ${item.product.name}${variantText} (x${item.quantity}) - ${NAIRA_SYMBOL}${(itemPrice * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
+        if (item.selectedVariations?.length) {
+          const variationText = item.selectedVariations.map((variation) => `${variation.name}: ${variation.value}`).join(', ');
+          cartText += `  Variations: ${variationText}\n`;
+        }
+        const selectedImage = item.selectedImage || item.product.imageUrl;
+        if (selectedImage) cartText += `  Image: ${createShortImageLink(item.product, selectedImage)}\n`;
+      });
 
-     let cartText = `*New Order Request*\n\n`;
-     items.forEach((item) => {
-       const itemPrice = getItemPrice(item);
-       cartText += `${BULLET_SYMBOL} ${item.product.name} (x${item.quantity}) - ${NAIRA_SYMBOL}${(itemPrice * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
-
-       if (item.selectedVariations && item.selectedVariations.length > 0) {
-         const variationText = item.selectedVariations.map((variation) => `${variation.name}: ${variation.value}`).join(', ');
-         cartText += `  Variations: ${variationText}\n`;
-       }
-
-       const selectedImg = item.selectedImage || item.product.imageUrl;
-       if (selectedImg) {
-         cartText += `  Image: ${createShortImageLink(item.product, selectedImg)}\n`;
-       }
-     });
-
-     cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-     const sellerPhoneNumber = '+2348157332883'; // INSTRUCTION FOR USER: Change this to your real phone number with country code, no dashes or spaces
-     const encodedText = encodeURIComponent(cartText);
-     const whatsappUrl = `https://wa.me/${sellerPhoneNumber}?text=${encodedText}`;
-
-     window.open(whatsappUrl, '_blank');
-     clearCart();
-   };
+      cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      cartText += `\n\n*Transfer details*\nBank: ${paymentDetails.bankName || 'Please provide'}\nAccount name: ${paymentDetails.accountName || 'Please provide'}\nAccount number: ${paymentDetails.accountNumber || 'Please provide'}`;
+      const sellerPhoneNumber = '+2348157332883';
+      whatsappWindow.location.href = `https://wa.me/${sellerPhoneNumber}?text=${encodeURIComponent(cartText)}`;
+      setPaymentDialogOpen(false);
+      clearCart();
+    } catch (error) {
+      whatsappWindow.close();
+      console.error('Failed to save order:', error);
+      toast.error('Could not save your order. Please try again.');
+    } finally {
+      setSubmittingOrder(false);
+    }
+  };
 
   return (
     <>
@@ -166,7 +203,6 @@ export const CartDrawer = () => {
               </span>
             </SheetTitle>
           </SheetHeader>
-
           <div className="flex-1 overflow-y-auto p-6 bg-gray-50/50">
             {!user ? (
               <div className="flex flex-col items-center justify-center h-full text-center space-y-6">
@@ -284,6 +320,7 @@ export const CartDrawer = () => {
                               variant="ghost"
                               size="icon"
                               className="h-7 w-7 text-gray-500 hover:text-black rounded-l-none"
+                              disabled={!!item.selectedVariant && item.quantity >= item.selectedVariant.stock}
                               onClick={() => updateQuantity(item.id, item.quantity + 1)}
                             >
                               <Plus className="h-3 w-3" />
@@ -347,26 +384,46 @@ export const CartDrawer = () => {
                 </div>
               </div>
 
-              {hasMissingVariations && (
+              {hasCheckoutIssues && (
                 <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
-                  Some products need a variation selected before checkout.
+                  Select a required option and make sure its available stock covers your quantity.
                 </p>
               )}
 
               <Button
                 className={`w-full h-14 text-lg rounded-xl shadow-lg transition-transform active:scale-[0.98] ${
-                  hasMissingVariations
+                  hasCheckoutIssues
                     ? 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/20'
                     : 'bg-green-600 hover:bg-green-700 shadow-green-600/20'
                 }`}
                 onClick={startCheckout}
               >
-                {hasMissingVariations ? 'Select Variations to Continue' : 'Checkout via WhatsApp'}
+                {hasCheckoutIssues ? 'Review Cart Options' : 'Continue to Bank Transfer'}
               </Button>
             </div>
           )}
         </SheetContent>
       </Sheet>
+
+      <Dialog open={paymentDialogOpen} onOpenChange={setPaymentDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Bank transfer</DialogTitle>
+            <DialogDescription>Transfer the order total, then send your order request to the seller on WhatsApp. The order stays pending until payment and availability are confirmed.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm">
+            <div className="flex justify-between gap-4"><span className="text-gray-500">Bank</span><span className="text-right font-medium">{paymentDetails.bankName || 'Not configured'}</span></div>
+            <div className="flex justify-between gap-4"><span className="text-gray-500">Account name</span><span className="text-right font-medium">{paymentDetails.accountName || 'Not configured'}</span></div>
+            <div className="flex justify-between gap-4"><span className="text-gray-500">Account number</span><span className="text-right font-medium">{paymentDetails.accountNumber || 'Not configured'}</span></div>
+            <div className="flex justify-between gap-4 border-t border-gray-200 pt-3 font-semibold"><span>Total</span><span>{NAIRA_SYMBOL}{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+          </div>
+          {(!paymentDetails.bankName || !paymentDetails.accountName || !paymentDetails.accountNumber) && <p className="text-sm text-amber-700">The seller has not finished setting up bank details. Contact them in WhatsApp before transferring.</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={submittingOrder} onClick={() => { setPaymentDialogOpen(false); setIsCartOpen(true); }}>Back to cart</Button>
+            <Button type="button" disabled={submittingOrder} onClick={() => void submitOrder()} className="bg-green-700 text-white hover:bg-green-800">{submittingOrder ? 'Saving order...' : 'Send order to WhatsApp'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!editingVariationsFor} onOpenChange={(open) => !open && closeVariationEditor()}>
         <DialogContent className="sm:max-w-lg w-[95vw]">

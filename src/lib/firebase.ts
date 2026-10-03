@@ -1,7 +1,8 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
-import { getFirestore, doc, initializeFirestore, getDoc, setDoc } from 'firebase/firestore';
+import { getFirestore, doc, initializeFirestore, setDoc } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
+import { getFunctions } from 'firebase/functions';
 
 // TODO: Replace this with your actual Firebase configuration
 // You can find this in your Firebase Console under Project Settings > General
@@ -20,20 +21,8 @@ export const db = initializeFirestore(app, {
   experimentalForceLongPolling: true,
 });
 export const storage = getStorage(app);
+export const functions = getFunctions(app);
 export const googleProvider = new GoogleAuthProvider();
-
-async function testConnection() {
-  try {
-    const docRef = doc(db, 'test', 'connection');
-    await getDoc(docRef);
-  } catch (error) {
-    console.error("Firestore connection error:", error);
-    if(error instanceof Error && error.message.includes('the client is offline')) {
-      console.error("CRITICAL: You must enable Firestore in the Firebase Console! Go to https://console.firebase.google.com/project/opnext-fashion/firestore and click 'Create Database'.");
-    }
-  }
-}
-testConnection();
 
 export const loginWithEmail = async (email: string, password: string) => {
   try {

@@ -1,0 +1,214 @@
+const { initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+
+initializeApp();
+const db = getFirestore();
+const OWNER_EMAIL = 'opefayemi1@gmail.com';
+const STAFF_ROLES = new Set(['manager', 'attendant']);
+
+async function resolveRole(uid, token = {}) {
+  if (token.email === OWNER_EMAIL) return 'manager';
+  if (token.manager === true) return 'manager';
+  if (token.attendant === true) return 'attendant';
+  const staff = await db.doc(`staff/${uid}`).get();
+  if (staff.exists && STAFF_ROLES.has(staff.get('role'))) return staff.get('role');
+  return 'customer';
+}
+
+async function requireRole(request, roles) {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  const role = await resolveRole(request.auth.uid, request.auth.token);
+  if (!roles.includes(role)) throw new HttpsError('permission-denied', 'Your staff role cannot perform this action.');
+  return { uid: request.auth.uid, role };
+}
+
+function quantityOf(value) {
+  return Math.max(0, Math.floor(Number(value) || 0));
+}
+
+function getUnitPrice(product, item) {
+  let price = Number(product.price) || 0;
+  if (item.variantId) {
+    const variant = (product.variants || []).find((entry) => entry.id === item.variantId);
+    if (!variant) throw new HttpsError('failed-precondition', `${item.name}: the selected variant no longer exists.`);
+    price += Number(variant.priceModifier) || 0;
+  } else if ((product.variants || []).length) {
+    throw new HttpsError('failed-precondition', `${item.name}: select a size/color variant.`);
+  }
+  for (const selected of item.variations || []) {
+    const definition = (product.variations || []).find((entry) => entry.name === selected.name &&
+      String(entry.value || '').split(',').map((value) => value.trim()).includes(selected.value));
+    if (!definition) throw new HttpsError('failed-precondition', `${item.name}: a selected option is no longer available.`);
+    price += Number(definition.priceModifier) || 0;
+  }
+  if (Math.abs(price - Number(item.price)) > 0.01) {
+    throw new HttpsError('failed-precondition', `${item.name}: the price changed. Review the order.`);
+  }
+  return price;
+}
+
+function changeStock(product, item, delta) {
+  const quantity = quantityOf(item.quantity);
+  if (quantity < 1) throw new HttpsError('invalid-argument', 'Sale quantities must be at least one.');
+  if (item.variantId) {
+    const variants = [...(product.variants || [])];
+    const index = variants.findIndex((entry) => entry.id === item.variantId);
+    if (index < 0) throw new HttpsError('failed-precondition', `${item.name}: variant not found.`);
+    const nextStock = quantityOf(variants[index].stock) + delta * quantity;
+    if (nextStock < 0) throw new HttpsError('failed-precondition', `${item.name} (${item.variantLabel || variants[index].label}) has insufficient stock.`);
+    variants[index] = { ...variants[index], stock: nextStock };
+    const stock = variants.reduce((sum, entry) => sum + quantityOf(entry.stock), 0);
+    return { variants, stock, isAvailable: stock > 0 };
+  }
+  const stock = quantityOf(product.stock) + delta * quantity;
+  if (stock < 0) throw new HttpsError('failed-precondition', `${item.name} has insufficient stock.`);
+  return { stock, isAvailable: stock > 0 };
+}
+
+exports.setStaffRole = onCall(async (request) => {
+  await requireRole(request, ['manager']);
+  const email = String(request.data?.email || '').trim().toLowerCase();
+  const role = request.data?.role;
+  if (!email || !['attendant', 'manager', 'customer'].includes(role)) {
+    throw new HttpsError('invalid-argument', 'Provide a valid staff email and role.');
+  }
+  if (email === OWNER_EMAIL) throw new HttpsError('failed-precondition', 'The owner role cannot be changed.');
+
+  let targetUser;
+  try {
+    targetUser = await getAuth().getUserByEmail(email);
+  } catch {
+    throw new HttpsError('not-found', 'Create this account first, then assign its role.');
+  }
+
+  const claims = { ...targetUser.customClaims };
+  delete claims.manager;
+  delete claims.attendant;
+  if (role === 'manager') claims.manager = true;
+  if (role === 'attendant') claims.attendant = true;
+  await getAuth().setCustomUserClaims(targetUser.uid, claims);
+  await db.doc(`staff/${targetUser.uid}`).set({ uid: targetUser.uid, email, role, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  return { uid: targetUser.uid, email, role };
+});
+
+exports.completeOrder = onCall(async (request) => {
+  const actor = await requireRole(request, ['manager', 'attendant']);
+  const orderId = String(request.data?.orderId || '');
+  if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
+
+  const orderRef = db.doc(`orders/${orderId}`);
+  const saleRef = db.collection('sales').doc();
+  await db.runTransaction(async (transaction) => {
+    const orderSnapshot = await transaction.get(orderRef);
+    if (!orderSnapshot.exists) throw new HttpsError('not-found', 'Order not found.');
+    const order = orderSnapshot.data();
+    if (order.status !== 'pending' && order.status !== 'awaiting_payment') {
+      throw new HttpsError('failed-precondition', 'This order has already been processed.');
+    }
+    if (request.data?.paymentConfirmed !== true) {
+      throw new HttpsError('failed-precondition', 'Confirm that payment was received before approving the order.');
+    }
+    const items = order.items || [];
+    if (!items.length) throw new HttpsError('failed-precondition', 'This order has no items.');
+    const productRefs = [...new Set(items.map((item) => item.productId))].map((id) => db.doc(`products/${id}`));
+    const snapshots = new Map();
+    for (const ref of productRefs) {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists) throw new HttpsError('not-found', 'A product in this order no longer exists.');
+      snapshots.set(ref.id, snapshot.data());
+    }
+    const updated = new Map();
+    let total = 0;
+    for (const item of items) {
+      const product = updated.get(item.productId) || snapshots.get(item.productId);
+      total += getUnitPrice(product, item) * quantityOf(item.quantity);
+      updated.set(item.productId, { ...product, ...changeStock(product, item, -1) });
+    }
+    if (Math.abs(total - Number(order.total)) > 0.01) throw new HttpsError('failed-precondition', 'The order total no longer matches the current price.');
+
+    for (const [productId, product] of updated) {
+      transaction.update(db.doc(`products/${productId}`), {
+        ...(product.variants ? { variants: product.variants } : {}),
+        stock: product.stock,
+        isAvailable: product.isAvailable,
+      });
+    }
+    const now = FieldValue.serverTimestamp();
+    transaction.create(saleRef, {
+      orderId,
+      userId: order.userId || null,
+      customerName: order.customerName || order.email || '',
+      items,
+      total,
+      paymentMethod: order.paymentMethod || 'bank_transfer',
+      paymentStatus: 'confirmed',
+      status: 'completed',
+      source: 'online_order',
+      createdAt: now,
+      completedAt: now,
+      completedBy: actor.uid,
+    });
+    transaction.update(orderRef, {
+      status: 'processing',
+      fulfillmentStatus: 'packing',
+      paymentStatus: 'confirmed',
+      saleId: saleRef.id,
+      completedAt: now,
+      completedBy: actor.uid,
+      updatedAt: now,
+    });
+  });
+  return { saleId: saleRef.id };
+});
+
+exports.updateOrderFulfillment = onCall(async (request) => {
+  const actor = await requireRole(request, ['manager', 'attendant']);
+  const orderId = String(request.data?.orderId || '');
+  const status = request.data?.status;
+  if (!orderId || !['packing', 'dispatched', 'delivered'].includes(status)) {
+    throw new HttpsError('invalid-argument', 'Provide an order and a valid fulfillment status.');
+  }
+  const orderRef = db.doc(`orders/${orderId}`);
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(orderRef);
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Order not found.');
+    if (snapshot.get('status') !== 'processing') throw new HttpsError('failed-precondition', 'Only approved orders can be packed or dispatched.');
+    const current = snapshot.get('fulfillmentStatus') || 'packing';
+    const transitions = { packing: ['dispatched'], dispatched: ['delivered'], delivered: [] };
+    if (!transitions[current]?.includes(status)) throw new HttpsError('failed-precondition', `Cannot move an order from ${current} to ${status}.`);
+    transaction.update(orderRef, { fulfillmentStatus: status, updatedAt: FieldValue.serverTimestamp(), updatedBy: actor.uid });
+  });
+  return { orderId, status };
+});
+
+exports.cancelPendingOrder = onCall(async (request) => {
+  const actor = await requireRole(request, ['manager', 'attendant']);
+  const orderId = String(request.data?.orderId || '');
+  if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
+  const orderRef = db.doc(`orders/${orderId}`);
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(orderRef);
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Order not found.');
+    if (snapshot.get('status') !== 'pending') throw new HttpsError('failed-precondition', 'Only pending orders can be cancelled.');
+    transaction.update(orderRef, { status: 'cancelled', paymentStatus: 'cancelled', cancelledAt: FieldValue.serverTimestamp(), cancelledBy: actor.uid });
+  });
+  return { orderId, status: 'cancelled' };
+});
+
+exports.confirmOrderPayment = onCall(async (request) => {
+  await requireRole(request, ['manager']);
+  const orderId = String(request.data?.orderId || '');
+  if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
+  const orderRef = db.doc(`orders/${orderId}`);
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(orderRef);
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Order not found.');
+    if (snapshot.get('status') !== 'pending' || snapshot.get('paymentStatus') !== 'awaiting_confirmation') {
+      throw new HttpsError('failed-precondition', 'This order is not awaiting payment confirmation.');
+    }
+    transaction.update(orderRef, { paymentStatus: 'confirmed', paymentConfirmedAt: FieldValue.serverTimestamp(), paymentConfirmedBy: request.auth.uid });
+  });
+  return { orderId, paymentStatus: 'confirmed' };
+});

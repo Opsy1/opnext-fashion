@@ -1,9 +1,9 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Product, CartItem, ProductVariation } from '../types';
+import { Product, CartItem, ProductVariation, ProductVariant } from '../types';
 
 interface CartContextType {
   items: CartItem[];
-  addToCart: (product: Product, variations?: ProductVariation[]) => void;
+  addToCart: (product: Product, variations?: ProductVariation[], variant?: ProductVariant) => void;
   removeFromCart: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
   updateVariations: (cartItemId: string, variations: ProductVariation[]) => void;
@@ -52,21 +52,24 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.setItem('cart', JSON.stringify(items));
   }, [items]);
 
-  const addToCart = (product: Product, variations?: ProductVariation[]) => {
+  const addToCart = (product: Product, variations?: ProductVariation[], variant?: ProductVariant) => {
     setItems(prev => {
       const variationKey = JSON.stringify(variations || []);
-      const existing = prev.find(item => 
-        item.product.id === product.id && 
+      const existing = prev.find(item =>
+        item.product.id === product.id &&
+        item.selectedVariant?.id === variant?.id &&
         JSON.stringify(item.selectedVariations || []) === variationKey
       );
       if (existing) {
-        return prev.map(item => 
-          item.product.id === product.id && JSON.stringify(item.selectedVariations || []) === variationKey
-            ? { ...item, quantity: item.quantity + 1 }
+        const maxStock = variant?.stock;
+        if (maxStock !== undefined && existing.quantity >= maxStock) return prev;
+        return prev.map(item =>
+          item.id === existing.id
+            ? { ...item, quantity: Math.min(item.quantity + 1, maxStock ?? Number.MAX_SAFE_INTEGER) }
             : item
         );
       }
-      return [...prev, createCartItem(product, variations || [])];
+      return [...prev, { ...createCartItem(product, variations || []), selectedVariant: variant }];
     });
     setIsCartOpen(true);
   };
@@ -80,9 +83,11 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       removeFromCart(cartItemId);
       return;
     }
-    setItems(prev => prev.map(item => 
-      item.id === cartItemId ? { ...item, quantity } : item
-    ));
+    setItems(prev => prev.map(item => {
+      if (item.id !== cartItemId) return item;
+      const maxStock = item.selectedVariant?.stock;
+      return { ...item, quantity: Math.min(quantity, maxStock ?? Number.MAX_SAFE_INTEGER) };
+    }));
   };
 
   const updateVariations = (cartItemId: string, variations: ProductVariation[]) => {
@@ -102,7 +107,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const total = items.reduce((sum, item) => {
-    let itemPrice = item.product.price;
+    let itemPrice = item.product.price + (item.selectedVariant?.priceModifier || 0);
     if (item.selectedVariations) {
       item.selectedVariations.forEach(v => {
         if (v.priceModifier) {

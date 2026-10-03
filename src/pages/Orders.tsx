@@ -88,7 +88,12 @@ export const Orders = () => {
               <div key={order.id} className="bg-white rounded-2xl border border-gray-100 overflow-hidden shadow-sm">
                 <div className="bg-gray-50/50 px-6 py-4 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
-                    <p className="text-sm font-semibold text-gray-900">Order #{order.id.slice(-8).toUpperCase()}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-gray-900">Order #{order.id.slice(-8).toUpperCase()}</p>
+                      <span className={`rounded px-2 py-0.5 text-xs font-semibold capitalize ${order.status === 'completed' ? 'bg-green-50 text-green-700' : order.status === 'reversed' || order.status === 'cancelled' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}>
+                        {order.status || 'pending'}
+                      </span>
+                    </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {order.createdAt?.toDate ? new Date(order.createdAt.toDate()).toLocaleDateString() : 'Recent'}
                     </p>
@@ -113,7 +118,10 @@ export const Orders = () => {
                         </div>
                         <div className="flex-1">
                           <h4 className="text-sm font-semibold text-gray-900 line-clamp-1">{item.name}</h4>
-                          <p className="text-sm text-gray-500 mt-0.5">Quantity: {item.quantity}</p>
+                          <p className="text-sm text-gray-500 mt-0.5">
+                            {[item.variantLabel, item.size, item.color].filter(Boolean).join(' · ') || (item.variations || []).map((variation: any) => `${variation.name}: ${variation.value}`).join(' · ')}
+                            {[item.variantLabel, item.size, item.color].some(Boolean) || item.variations?.length ? ' · ' : ''}Quantity: {item.quantity}
+                          </p>
                         </div>
                         <p className="text-sm font-medium text-gray-900">
                           ₦{(item.price * item.quantity).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}

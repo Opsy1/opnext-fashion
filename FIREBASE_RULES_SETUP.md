@@ -50,26 +50,13 @@ firebase deploy --only storage:rules
 
 ### Admin User Setup
 
-For the security rules to work, admin users need the `admin: true` custom claim set on their auth token.
-
-#### Using Firebase CLI:
-```bash
-firebase auth:grant-custom-claims <user-email> --admin
-```
-
-#### Using Firebase Console:
-1. Go to **Authentication** → **Users**
-2. Find the admin user
-3. Click the pencil (edit) icon
-4. Scroll to **Custom claims** → **Add claim**
-5. Key: `admin`
-6. Value: `true`
-7. Click **Save**
+The current rules recognize the configured admin account `opefayemi1@gmail.com`, matching the account checked by the admin page. To use a different account, update the email in `src/contexts/AuthContext.tsx`, `firestore.rules`, and `storage.rules` together, then deploy the rules.
 
 ### Important Notes
 
 - The rules require users to be **authenticated** (logged in) to read data
-- Only users with `admin: true` custom claim can write data
+- Only the configured admin email can write product, order, sales, and payment-setting data
+- The admin can read and write sales records and store payment instructions; signed-in customers can read the transfer instructions
 - Make sure Firestore and Storage are enabled in your Firebase project
 - Test rules in the Firebase Console **Rules Playground** before deploying
 - The rules use Firestore v2 syntax and Storage v2 syntax

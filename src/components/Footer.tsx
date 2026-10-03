@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 
 export function Footer() {
-  const { isAdmin } = useAuth();
+  const { canAccessAdmin } = useAuth();
 
   return (
     <footer className="bg-white border-t border-gray-100 pt-16 pb-8 mt-12 w-full">
@@ -46,7 +46,7 @@ export function Footer() {
               <li>
                 <Link to="/shop" className="text-sm text-gray-500 hover:text-black transition-colors">Shop Collection</Link>
               </li>
-              {isAdmin && (
+              {canAccessAdmin && (
                 <li>
                   <Link to="/admin" className="text-sm text-gray-500 hover:text-black transition-colors">Admin Dashboard</Link>
                 </li>
