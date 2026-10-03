@@ -14,7 +14,9 @@ import { Plus, Pencil, Trash2, Box, Tag, RefreshCw, ClipboardList, BarChart3, Sh
 import { toast } from 'sonner';
 import { getImageViewerPath } from '../lib/utils';
 import { AdminOperations } from '../components/AdminOperations';
+import { AdminNotifications } from '../components/AdminNotifications';
 import { getVariantLabel, normalizeProduct } from '../lib/products';
+import { marginPercent } from '../lib/costing';
 
 type AdminSection = 'overview' | 'orders' | 'inventory' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
 
@@ -23,6 +25,7 @@ export const Admin = () => {
   const [activeTab, setActiveTab] = useState<AdminSection>(canAccessAdmin && !isAdmin ? 'orders' : 'overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
+  const [purchaseCosts, setPurchaseCosts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -404,6 +407,7 @@ export const Admin = () => {
         </div>
         <div className="flex shrink-0 items-center gap-3 text-sm font-medium">
           <span className="hidden truncate text-gray-600 sm:inline-block">{user.email}</span>
+          <AdminNotifications userId={user.uid} onViewOrders={() => setActiveTab('orders')} />
           <div className="flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-gray-100 font-bold text-gray-900">
             {user.email?.charAt(0).toUpperCase() || 'U'}
           </div>
@@ -462,7 +466,7 @@ export const Admin = () => {
           </div>
         </div>}
 
-        <AdminOperations products={products} operatorId={user.uid} isManager={isAdmin} activeTab={activeTab} onInventoryChanged={fetchProducts} />
+        <AdminOperations products={products} operatorId={user.uid} isManager={isAdmin} activeTab={activeTab} onInventoryChanged={fetchProducts} onPurchaseCostsChange={setPurchaseCosts} />
 
         {/* Inventory Table Section */}
         {isAdmin && activeTab === 'inventory' && <>
@@ -577,7 +581,7 @@ export const Admin = () => {
                                 <img src={img} alt={`Current ${idx}`} className="w-full h-full object-cover" />
                                 <button
                                   type="button"
-                                  className="absolute top-1 right-1 bg-red-500/80 hover:bg-red-600 text-white p-1 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                                  className="absolute top-1 right-1 bg-red-500/80 hover:bg-red-600 text-white p-1 rounded-full transition-opacity"
                                   onClick={() => {
                                     const newImages = [...formData.images];
                                     newImages.splice(idx, 1);
@@ -613,7 +617,9 @@ export const Admin = () => {
                 <TableRow className="border-b border-gray-100">
                   <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider">Product</TableHead>
                   <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider hidden md:table-cell">Category</TableHead>
-                  <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Price</TableHead>
+                  <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Cost</TableHead>
+                  <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Selling price</TableHead>
+                  <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Margin</TableHead>
                   <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-center">Status / Stock</TableHead>
                   <TableHead className="py-4 px-6 text-xs font-semibold text-gray-500 uppercase tracking-wider text-right">Actions</TableHead>
                 </TableRow>
@@ -621,7 +627,7 @@ export const Admin = () => {
               <TableBody>
                 {loading ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center py-12">
+                    <TableCell colSpan={7} className="text-center py-12">
                       <div className="flex flex-col items-center justify-center">
                         <div className="h-8 w-8 border-4 border-gray-200 border-t-black rounded-full animate-spin mb-4"></div>
                         <p className="text-gray-500 font-medium text-sm">Loading inventory...</p>
@@ -630,7 +636,7 @@ export const Admin = () => {
                   </TableRow>
                 ) : products.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center py-16">
+                    <TableCell colSpan={7} className="text-center py-16">
                       <div className="flex flex-col items-center justify-center text-gray-400">
                         <Box className="h-12 w-12 mb-4 opacity-20" />
                         <p className="text-gray-900 font-medium text-lg">No products found</p>
@@ -639,7 +645,10 @@ export const Admin = () => {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  products.map((product) => (
+                  products.map((product) => {
+                    const unitCost = purchaseCosts[product.id];
+                    const margin = unitCost === undefined ? null : marginPercent(product.price, unitCost);
+                    return (
                     <TableRow key={product.id} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors group">
                       <TableCell className="py-4 px-6">
                         <div className="flex items-center gap-4">
@@ -654,7 +663,11 @@ export const Admin = () => {
                         </div>
                       </TableCell>
                       <TableCell className="py-4 px-6 text-sm text-gray-500 hidden md:table-cell">{product.category}</TableCell>
+                      <TableCell className="py-4 px-6 text-right text-sm text-gray-500">{unitCost === undefined ? <span title="No purchase receipt recorded yet">—</span> : `₦${unitCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</TableCell>
                       <TableCell className="py-4 px-6 text-right font-medium text-gray-900 text-sm">₦{product.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                      <TableCell className="py-4 px-6 text-right text-sm">
+                        {margin === null ? <span className="text-gray-400">—</span> : <span className={margin >= 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-red-600'}>{margin.toFixed(1)}%</span>}
+                      </TableCell>
                       <TableCell className="py-4 px-6 text-center">
                         {!product.variants?.length ? (
                           <div className="inline-flex flex-col items-center gap-1"><span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-100">Variation setup needed</span><span className="text-xs text-gray-500">{product.stock || 0} legacy units to allocate</span></div>
@@ -673,17 +686,18 @@ export const Admin = () => {
                         )}
                       </TableCell>
                       <TableCell className="py-4 px-6 text-right">
-                        <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg bg-white border-gray-200 text-gray-600 hover:text-black shadow-sm" onClick={() => openEditDialog(product)}>
+                        <div className="flex justify-end gap-2">
+                          <Button variant="outline" size="icon" aria-label={`Edit ${product.name}`} className="h-8 w-8 rounded-lg bg-white border-gray-200 text-gray-600 hover:text-black shadow-sm" onClick={() => openEditDialog(product)}>
                             <Pencil className="h-4 w-4" />
                           </Button>
-                          <Button variant="outline" size="icon" className="h-8 w-8 rounded-lg bg-white border-gray-200 text-red-500 hover:text-white hover:bg-red-500 hover:border-red-500 shadow-sm transition-colors" onClick={() => handleDelete(product.id)}>
+                          <Button variant="outline" size="icon" aria-label={`Delete ${product.name}`} className="h-8 w-8 rounded-lg bg-white border-gray-200 text-red-500 hover:text-white hover:bg-red-500 hover:border-red-500 shadow-sm transition-colors" onClick={() => handleDelete(product.id)}>
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
                       </TableCell>
                     </TableRow>
-                  ))
+                    );
+                  })
                 )}
               </TableBody>
             </Table>

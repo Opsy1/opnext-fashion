@@ -2,6 +2,7 @@ const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 
 initializeApp();
 const db = getFirestore();
@@ -67,6 +68,25 @@ function changeStock(product, item, delta) {
   if (stock < 0) throw new HttpsError('failed-precondition', `${item.name} has insufficient stock.`);
   return { stock, isAvailable: stock > 0 };
 }
+
+const money = (value) => `₦${Number(value || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// Alerts every admin the moment a customer places an order, so nobody has to
+// keep refreshing the orders screen to notice new sales.
+exports.notifyNewOrder = onDocumentCreated('orders/{orderId}', async (event) => {
+  const order = event.data?.data();
+  if (!order) return;
+  const itemCount = (order.items || []).reduce((sum, item) => sum + quantityOf(item.quantity), 0);
+  const who = order.customerName || order.email || 'A customer';
+
+  await db.collection('notifications').add({
+    type: 'new_order',
+    title: 'New order received',
+    body: `${who} · ${itemCount} ${itemCount === 1 ? 'item' : 'items'} · ${money(order.total)}`,
+    orderId: event.params.orderId,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+});
 
 exports.setStaffRole = onCall(async (request) => {
   await requireRole(request, ['manager']);

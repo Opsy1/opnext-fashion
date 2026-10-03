@@ -11,6 +11,7 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { PurchaseLine, receivePurchase } from '../lib/purchases';
+import { latestUnitCostByProduct } from '../lib/costing';
 import { getVariantLabel } from '../lib/products';
 
 interface AdminOperationsProps {
@@ -19,6 +20,7 @@ interface AdminOperationsProps {
   isManager: boolean;
   activeTab: 'overview' | 'orders' | 'inventory' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
   onInventoryChanged: () => void;
+  onPurchaseCostsChange?: (costs: Record<string, number>) => void;
 }
 
 interface PaymentDetails {
@@ -32,7 +34,7 @@ const emptyPaymentDetails: PaymentDetails = { bankName: '', accountName: '', acc
 const money = (value: number) => `₦${Number(value || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dateValue = (value: any) => value?.toDate ? value.toDate() : new Date(value || 0);
 
-export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, operatorId, isManager, activeTab, onInventoryChanged }) => {
+export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, operatorId, isManager, activeTab, onInventoryChanged, onPurchaseCostsChange }) => {
   const [orders, setOrders] = useState<any[]>([]);
   const [sales, setSales] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -107,6 +109,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   useEffect(() => {
     void refresh();
   }, [isManager]);
+
+  useEffect(() => {
+    onPurchaseCostsChange?.(latestUnitCostByProduct(purchaseRows));
+  }, [purchaseRows, onPurchaseCostsChange]);
 
   useEffect(() => {
     if (!paymentDetails.enabledPaymentMethods.includes(paymentMethod) && paymentDetails.enabledPaymentMethods.length > 0) {
