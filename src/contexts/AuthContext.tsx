@@ -14,6 +14,7 @@ interface AuthContextType {
   isAttendant: boolean;
   canAccessAdmin: boolean;
   isAdmin: boolean;
+  canSell: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -26,6 +27,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<StaffRole>('customer');
+  const [canSell, setCanSell] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
@@ -41,6 +43,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
         setRole(currentUser.email === 'opefayemi1@gmail.com'
           ? 'manager'
           : (storedRole === 'manager' || storedRole === 'attendant' ? storedRole : 'customer'));
+        setCanSell(currentUser.email === 'opefayemi1@gmail.com' || token.claims.canSell === true);
         try {
           const userRef = doc(db, 'users', currentUser.uid);
           await setDoc(userRef, {
@@ -55,6 +58,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
         }
       } else {
         setRole('customer');
+        setCanSell(false);
       }
       setLoading(false);
     });
@@ -73,6 +77,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
     isAttendant,
     canAccessAdmin: isManager || isAttendant,
     isAdmin: isManager,
+    canSell,
   };
 
   return (

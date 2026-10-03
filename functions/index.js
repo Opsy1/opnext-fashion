@@ -25,6 +25,60 @@ async function requireRole(request, roles) {
   return { uid: request.auth.uid, role };
 }
 
+// Walk-in sales are open to managers and to attendants a manager has
+// explicitly granted sales access to via the staff console.
+async function requireSalesAccess(request) {
+  const actor = await requireRole(request, ['manager', 'attendant']);
+  if (actor.role === 'manager') return actor;
+  if (request.auth.token.canSell === true) return actor;
+  const staff = await db.doc(`staff/${request.auth.uid}`).get();
+  if (staff.exists && staff.get('canSell') === true) return actor;
+  throw new HttpsError('permission-denied', 'You have not been given permission to record sales.');
+}
+
+function unitCostOf(product, item) {
+  if (item.variantId) {
+    const variant = (product.variants || []).find((entry) => entry.id === item.variantId);
+    const variantCost = Number(variant?.costPrice);
+    if (Number.isFinite(variantCost)) return variantCost;
+  }
+  const productCost = Number(product.costPrice);
+  return Number.isFinite(productCost) ? productCost : 0;
+}
+
+function costSummary(total, costTotal) {
+  const margin = total - costTotal;
+  return {
+    costTotal: Number(costTotal.toFixed(2)),
+    margin: Number(margin.toFixed(2)),
+    marginPercent: total > 0 ? Number(((margin / total) * 100).toFixed(2)) : null,
+  };
+}
+
+async function resolvePaymentTender(paymentMethod, paymentAccountId) {
+  if (paymentMethod === 'cash') return { paymentMethod, paymentAccountId: null, paymentAccountName: 'Cash' };
+
+  const settings = await db.doc('storeSettings/payment').get();
+  const settingsData = settings.exists() ? settings.data() : {};
+  const accounts = Array.isArray(settingsData.bankAccounts) && settingsData.bankAccounts.length
+    ? settingsData.bankAccounts
+    : (settingsData.accountNumber || settingsData.bankName
+      ? [{ id: 'primary', bankName: settingsData.bankName, accountName: settingsData.accountName, accountNumber: settingsData.accountNumber }]
+      : []);
+  const account = accounts.find((entry) => entry && entry.id === paymentAccountId && entry.enabled !== false);
+  if (!account) {
+    const firstAccount = accounts.find((entry) => entry && entry.enabled !== false);
+    if (!firstAccount) throw new HttpsError('failed-precondition', 'The store has no bank account configured for transfers yet.');
+    throw new HttpsError('failed-precondition', 'Choose which bank account received this transfer.');
+  }
+
+  return {
+    paymentMethod: 'bank_transfer',
+    paymentAccountId: account.id,
+    paymentAccountName: String(account.bankName || 'Bank transfer'),
+  };
+}
+
 function quantityOf(value) {
   return Math.max(0, Math.floor(Number(value) || 0));
 }
@@ -88,6 +142,67 @@ exports.notifyNewOrder = onDocumentCreated('orders/{orderId}', async (event) => 
   });
 });
 
+exports.recordSale = onCall(async (request) => {
+  const actor = await requireSalesAccess(request);
+  const items = Array.isArray(request.data?.items) ? request.data.items : [];
+  if (items.length === 0) throw new HttpsError('invalid-argument', 'Add at least one item to the sale.');
+
+  const tender = await resolvePaymentTender(
+    request.data?.paymentMethod === 'cash' ? 'cash' : 'bank_transfer',
+    request.data?.paymentAccountId,
+  );
+  const customerName = String(request.data?.customerName || '').trim();
+  const productRefs = [...new Set(items.map((item) => item.productId))].map((id) => db.doc(`products/${id}`));
+  const saleRef = db.collection('sales').doc();
+
+  await db.runTransaction(async (transaction) => {
+    const snapshots = new Map();
+    for (const ref of productRefs) {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists) throw new HttpsError('not-found', 'A product in this sale no longer exists.');
+      snapshots.set(ref.id, snapshot.data());
+    }
+
+    const updated = new Map();
+    let total = 0;
+    let costTotal = 0;
+    for (const item of items) {
+      const product = updated.get(item.productId) || snapshots.get(item.productId);
+      if (!product) throw new HttpsError('not-found', 'A product in this sale could not be loaded.');
+      const quantity = quantityOf(item.quantity);
+      total += getUnitPrice(product, item) * quantity;
+      costTotal += unitCostOf(product, item) * quantity;
+      updated.set(item.productId, { ...product, ...changeStock(product, item, -1) });
+    }
+
+    for (const [productId, product] of updated) {
+      transaction.update(db.doc(`products/${productId}`), {
+        ...(product.variants ? { variants: product.variants } : {}),
+        stock: product.stock,
+        isAvailable: product.isAvailable,
+      });
+    }
+
+    const now = FieldValue.serverTimestamp();
+    transaction.create(saleRef, {
+      userId: null,
+      customerName,
+      items,
+      total: Number(total.toFixed(2)),
+      ...costSummary(total, costTotal),
+      ...tender,
+      paymentStatus: 'confirmed',
+      status: 'completed',
+      source: 'manual',
+      createdAt: now,
+      completedAt: now,
+      completedBy: actor.uid,
+    });
+  });
+
+  return { saleId: saleRef.id };
+});
+
 exports.setStaffRole = onCall(async (request) => {
   await requireRole(request, ['manager']);
   const email = String(request.data?.email || '').trim().toLowerCase();
@@ -96,6 +211,7 @@ exports.setStaffRole = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'Provide a valid staff email and role.');
   }
   if (email === OWNER_EMAIL) throw new HttpsError('failed-precondition', 'The owner role cannot be changed.');
+  const canSell = request.data?.canSell === true && role !== 'customer';
 
   let targetUser;
   try {
@@ -107,11 +223,13 @@ exports.setStaffRole = onCall(async (request) => {
   const claims = { ...targetUser.customClaims };
   delete claims.manager;
   delete claims.attendant;
+  delete claims.canSell;
   if (role === 'manager') claims.manager = true;
   if (role === 'attendant') claims.attendant = true;
+  if (canSell) claims.canSell = true;
   await getAuth().setCustomUserClaims(targetUser.uid, claims);
-  await db.doc(`staff/${targetUser.uid}`).set({ uid: targetUser.uid, email, role, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  return { uid: targetUser.uid, email, role };
+  await db.doc(`staff/${targetUser.uid}`).set({ uid: targetUser.uid, email, role, canSell, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  return { uid: targetUser.uid, email, role, canSell };
 });
 
 exports.completeOrder = onCall(async (request) => {
@@ -142,9 +260,11 @@ exports.completeOrder = onCall(async (request) => {
     }
     const updated = new Map();
     let total = 0;
+    let costTotal = 0;
     for (const item of items) {
       const product = updated.get(item.productId) || snapshots.get(item.productId);
       total += getUnitPrice(product, item) * quantityOf(item.quantity);
+      costTotal += unitCostOf(product, item) * quantityOf(item.quantity);
       updated.set(item.productId, { ...product, ...changeStock(product, item, -1) });
     }
     if (Math.abs(total - Number(order.total)) > 0.01) throw new HttpsError('failed-precondition', 'The order total no longer matches the current price.');
@@ -163,7 +283,10 @@ exports.completeOrder = onCall(async (request) => {
       customerName: order.customerName || order.email || '',
       items,
       total,
+      ...costSummary(total, costTotal),
       paymentMethod: order.paymentMethod || 'bank_transfer',
+      paymentAccountId: order.paymentAccountId || null,
+      paymentAccountName: order.paymentMethod === 'cash' ? 'Cash' : (order.paymentAccountName || null),
       paymentStatus: 'confirmed',
       status: 'completed',
       source: 'online_order',

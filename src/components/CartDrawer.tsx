@@ -5,6 +5,7 @@ import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { ProductVariation, CartItem } from '../types';
 import { getVariantLabel } from '../lib/products';
+import { BankAccount, enabledBankAccounts, findBankAccount, normalizeBankAccounts } from '../lib/payment-accounts';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
 import { createShortImageLink, getImageViewerPath, getProductImageSources } from '../lib/utils';
@@ -36,7 +37,9 @@ export const CartDrawer = () => {
   const [tempVariations, setTempVariations] = useState<ProductVariation[]>([]);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
   const [submittingOrder, setSubmittingOrder] = useState(false);
-  const [paymentDetails, setPaymentDetails] = useState({ bankName: '', accountName: '', accountNumber: '' });
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState('');
+  const paymentDetails = findBankAccount(bankAccounts, selectedAccountId) || { bankName: '', accountName: '', accountNumber: '' };
 
   const getMissingVariationNames = (item: CartItem, selectedVariations = item.selectedVariations || []) => {
     if (item.product.variants?.length) return [];
@@ -106,12 +109,9 @@ export const CartDrawer = () => {
 
     try {
       const settings = await getDoc(doc(db, 'storeSettings', 'payment'));
-      if (settings.exists()) {
-        const data = settings.data();
-        setPaymentDetails({ bankName: data.bankName || '', accountName: data.accountName || '', accountNumber: data.accountNumber || '' });
-      } else {
-        setPaymentDetails({ bankName: '', accountName: '', accountNumber: '' });
-      }
+      const accounts = settings.exists() ? enabledBankAccounts(normalizeBankAccounts(settings.data())) : [];
+      setBankAccounts(accounts);
+      setSelectedAccountId(accounts[0]?.id || '');
       setIsCartOpen(false);
       setPaymentDialogOpen(true);
     } catch (error) {
@@ -143,6 +143,8 @@ export const CartDrawer = () => {
         })),
         total,
         paymentMethod: 'bank_transfer',
+        paymentAccountId: selectedAccountId || null,
+        paymentAccountName: selectedAccountId ? `${paymentDetails.bankName} · ${paymentDetails.accountNumber}` : null,
         paymentStatus: 'awaiting_confirmation',
         createdAt: new Date(),
         status: 'pending',
@@ -163,6 +165,7 @@ export const CartDrawer = () => {
 
       cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
       cartText += `\n\n*Transfer details*\nBank: ${paymentDetails.bankName || 'Please provide'}\nAccount name: ${paymentDetails.accountName || 'Please provide'}\nAccount number: ${paymentDetails.accountNumber || 'Please provide'}`;
+      if (bankAccounts.length > 1) cartText += `\n\nPaid into: ${paymentDetails.bankName} (${paymentDetails.accountNumber})`;
       const sellerPhoneNumber = '+2348157332883';
       whatsappWindow.location.href = `https://wa.me/${sellerPhoneNumber}?text=${encodeURIComponent(cartText)}`;
       setPaymentDialogOpen(false);
@@ -400,18 +403,25 @@ export const CartDrawer = () => {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Bank transfer</DialogTitle>
-            <DialogDescription>Transfer the order total, then send your order request to the seller on WhatsApp. The order stays pending until payment and availability are confirmed.</DialogDescription>
+            <DialogDescription>Choose the account you will transfer to, then send your order request to the seller on WhatsApp. The order stays pending until payment and availability are confirmed.</DialogDescription>
           </DialogHeader>
+          {bankAccounts.length > 1 && <div className="space-y-1">
+            <Label htmlFor="checkoutBankAccount">Pay into</Label>
+            <select id="checkoutBankAccount" value={selectedAccountId} onChange={(event) => setSelectedAccountId(event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">
+              {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.bankName} · {account.accountNumber}{account.accountName ? ` (${account.accountName})` : ''}</option>)}
+            </select>
+          </div>}
           <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm">
             <div className="flex justify-between gap-4"><span className="text-gray-500">Bank</span><span className="text-right font-medium">{paymentDetails.bankName || 'Not configured'}</span></div>
             <div className="flex justify-between gap-4"><span className="text-gray-500">Account name</span><span className="text-right font-medium">{paymentDetails.accountName || 'Not configured'}</span></div>
             <div className="flex justify-between gap-4"><span className="text-gray-500">Account number</span><span className="text-right font-medium">{paymentDetails.accountNumber || 'Not configured'}</span></div>
             <div className="flex justify-between gap-4 border-t border-gray-200 pt-3 font-semibold"><span>Total</span><span>{NAIRA_SYMBOL}{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
           </div>
-          {(!paymentDetails.bankName || !paymentDetails.accountName || !paymentDetails.accountNumber) && <p className="text-sm text-amber-700">The seller has not finished setting up bank details. Contact them in WhatsApp before transferring.</p>}
+          {bankAccounts.length === 0 && <p className="text-sm text-amber-700">The seller has not finished setting up bank details. Contact them in WhatsApp before transferring.</p>}
+          {bankAccounts.length > 1 && <p className="text-xs text-gray-500">Payments received in any account are confirmed against this order, so double-check the account number before transferring.</p>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submittingOrder} onClick={() => { setPaymentDialogOpen(false); setIsCartOpen(true); }}>Back to cart</Button>
-            <Button type="button" disabled={submittingOrder} onClick={() => void submitOrder()} className="bg-green-700 text-white hover:bg-green-800">{submittingOrder ? 'Saving order...' : 'Send order to WhatsApp'}</Button>
+            <Button type="button" disabled={submittingOrder || bankAccounts.length === 0} onClick={() => void submitOrder()} className="bg-green-700 text-white hover:bg-green-800">{submittingOrder ? 'Saving order...' : 'Send order to WhatsApp'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

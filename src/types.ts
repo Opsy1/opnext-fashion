@@ -13,13 +13,14 @@ export interface ProductVariant {
   size?: string;
   color?: string;
   priceModifier?: number;
+  costPrice?: number;
 }
-
 export interface Product {
   id: string;
   name: string;
   description: string;
   price: number;
+  costPrice?: number;
   imageUrl: string;
   images?: string[];
   category: string;

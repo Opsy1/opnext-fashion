@@ -16,12 +16,14 @@ const quantityOf = (value: unknown) => Math.max(0, Math.floor(Number(value) || 0
 
 export const receivePurchase = async (
   items: PurchaseLine[],
-  supplier: string,
+  vendorId: string,
+  vendorName: string,
   reference: string,
   notes: string,
   receivedBy: string,
 ) => {
   if (items.length === 0) throw new Error('Add at least one SKU to this purchase.');
+  if (!vendorId) throw new Error('Choose the vendor this purchase came from.');
   if (items.some((item) => quantityOf(item.quantity) < 1)) throw new Error('Every purchase quantity must be at least one.');
   if (items.some((item) => Number(item.unitCost) < 0 || !Number.isFinite(Number(item.unitCost)))) throw new Error('Purchase unit cost must be zero or greater.');
 
@@ -58,10 +60,12 @@ export const receivePurchase = async (
         throw new Error(`${item.productName}: the selected variation changed. Review the purchase.`);
       }
       const nextVariants = variants.map((variant, index) => index === variantIndex
-        ? { ...variant, stock: quantityOf(variant.stock) + quantityOf(item.quantity) }
+        ? { ...variant, stock: quantityOf(variant.stock) + quantityOf(item.quantity), costPrice: Number(item.unitCost) || 0 }
         : variant);
       const stock = nextVariants.reduce((sum, variant) => sum + quantityOf(variant.stock), 0);
-      updatedProducts.set(item.productId, { ...product, variants: nextVariants, stock, isAvailable: stock > 0 });
+      // Snapshot the latest unit cost so margins stay accurate even when a
+      // receipt is edited, archived or read by someone without purchase access.
+      updatedProducts.set(item.productId, { ...product, variants: nextVariants, stock, isAvailable: stock > 0, costPrice: Number(item.unitCost) || 0 });
     }
 
     for (const [productId, product] of updatedProducts) {
@@ -69,12 +73,15 @@ export const receivePurchase = async (
         ...(product.variants ? { variants: product.variants } : {}),
         stock: product.stock,
         isAvailable: product.isAvailable,
+        costPrice: product.costPrice,
       });
     }
 
     const totalCost = items.reduce((sum, item) => sum + (Number(item.unitCost) * quantityOf(item.quantity)), 0);
     transaction.set(purchaseRef, {
-      supplier: supplier.trim(),
+      vendorId,
+      vendorName: vendorName.trim(),
+      supplier: vendorName.trim(),
       reference: reference.trim(),
       notes: notes.trim(),
       items,

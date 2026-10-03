@@ -4,7 +4,8 @@ import {
   runTransaction,
   DocumentData,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { httpsCallable } from 'firebase/functions';
+import { db, functions } from './firebase';
 import { ProductVariant } from '../types';
 
 export type PaymentMethod = 'bank_transfer' | 'cash';
@@ -163,58 +164,25 @@ export const completePendingOrder = async (orderId: string, operatorId: string) 
 export const createManualSale = async (
   items: SaleLineInput[],
   paymentMethod: PaymentMethod,
+  paymentAccountId: string | null,
   customerName: string,
-  operatorId: string,
 ) => {
   if (items.length === 0) throw new Error('Add at least one item to the sale.');
-  const references = productReferences(items);
-  const saleRef = doc(collection(db, 'sales'));
+  if (paymentMethod === 'bank_transfer' && !paymentAccountId) {
+    throw new Error('Choose which bank account received this transfer.');
+  }
 
-  await runTransaction(db, async (transaction) => {
-    const productSnapshots = new Map<string, DocumentData>();
-    for (const [productId, productRef] of references) {
-      const snapshot = await transaction.get(productRef);
-      if (!snapshot.exists()) throw new Error('A product in this sale no longer exists.');
-      productSnapshots.set(productId, snapshot.data());
-    }
+  // Recorded server side so attendants can sell without being able to write to
+  // the products collection, and so cost of goods is captured authoritatively.
+  const recordSale = httpsCallable<{
+    items: SaleLineInput[];
+    paymentMethod: PaymentMethod;
+    paymentAccountId: string | null;
+    customerName: string;
+  }, { saleId: string }>(functions, 'recordSale');
 
-    const updatedProducts = new Map<string, DocumentData>();
-    let verifiedTotal = 0;
-    for (const item of items) {
-      const product = updatedProducts.get(item.productId) || productSnapshots.get(item.productId);
-      if (!product) throw new Error('A product in this sale could not be loaded.');
-      verifiedTotal += currentUnitPrice(product, item) * quantityOf(item.quantity);
-      updatedProducts.set(item.productId, {
-        ...product,
-        ...adjustInventory(product, item, -1),
-      });
-    }
-
-    for (const [productId, product] of updatedProducts) {
-      transaction.update(references.get(productId)!, {
-        ...(product.variants ? { variants: product.variants } : {}),
-        stock: product.stock,
-        isAvailable: product.isAvailable,
-      });
-    }
-
-    const now = new Date();
-    transaction.set(saleRef, {
-      userId: null,
-      customerName,
-      items,
-      total: verifiedTotal,
-      paymentMethod,
-      paymentStatus: 'confirmed',
-      status: 'completed',
-      source: 'manual',
-      createdAt: now,
-      completedAt: now,
-      completedBy: operatorId,
-    });
-  });
-
-  return saleRef.id;
+  const result = await recordSale({ items, paymentMethod, paymentAccountId, customerName: customerName.trim() });
+  return result.data.saleId;
 };
 
 export const reverseSale = async (saleId: string, reason: string, operatorId: string) => {

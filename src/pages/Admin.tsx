@@ -21,7 +21,7 @@ import { marginPercent } from '../lib/costing';
 type AdminSection = 'overview' | 'orders' | 'inventory' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
 
 export const Admin = () => {
-  const { user, isAdmin, canAccessAdmin } = useAuth();
+  const { user, isAdmin, canAccessAdmin, canSell } = useAuth();
   const [activeTab, setActiveTab] = useState<AdminSection>(canAccessAdmin && !isAdmin ? 'orders' : 'overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
@@ -348,7 +348,7 @@ export const Admin = () => {
     return <Navigate to="/" />;
   }
 
-  const navigationGroups = isAdmin ? [
+  const navigationGroups: { label: string; items: { id: AdminSection; label: string; icon: React.ComponentType<{ className?: string }> }[] }[] = isAdmin ? [
     { label: 'Workspace', items: [
       { id: 'overview' as AdminSection, label: 'Dashboard', icon: LayoutDashboard },
       { id: 'orders' as AdminSection, label: 'Orders', icon: ClipboardList },
@@ -367,9 +367,15 @@ export const Admin = () => {
       { id: 'settings' as AdminSection, label: 'Settings', icon: Settings },
       { id: 'staff' as AdminSection, label: 'Staff Access', icon: Users },
     ] },
-  ] : [{ label: 'Fulfillment', items: [{ id: 'orders' as AdminSection, label: 'Orders', icon: ClipboardList }] }];
+  ] : [{
+    label: canSell ? 'Store operations' : 'Fulfillment',
+    items: [
+      ...(canSell ? [{ id: 'pos' as AdminSection, label: 'Sales / POS', icon: ShoppingCart }] : []),
+      { id: 'orders' as AdminSection, label: 'Orders', icon: ClipboardList },
+    ],
+  }];
   const activeSectionLabel = navigationGroups.flatMap((group) => group.items).find((item) => item.id === activeTab)?.label || 'Admin';
-  const unavailableSections = ['vendors', 'customers', 'reports', 'settings'];
+  const unavailableSections = ['customers', 'reports', 'settings'];
 
   return (
     <div className="flex min-h-screen flex-1 bg-[#f4f5f4]">
@@ -466,7 +472,7 @@ export const Admin = () => {
           </div>
         </div>}
 
-        <AdminOperations products={products} operatorId={user.uid} isManager={isAdmin} activeTab={activeTab} onInventoryChanged={fetchProducts} onPurchaseCostsChange={setPurchaseCosts} />
+        <AdminOperations products={products} operatorId={user.uid} isManager={isAdmin} canSell={isAdmin || canSell} activeTab={activeTab} onInventoryChanged={fetchProducts} onPurchaseCostsChange={setPurchaseCosts} />
 
         {/* Inventory Table Section */}
         {isAdmin && activeTab === 'inventory' && <>
@@ -646,7 +652,7 @@ export const Admin = () => {
                   </TableRow>
                 ) : (
                   products.map((product) => {
-                    const unitCost = purchaseCosts[product.id];
+                    const unitCost = purchaseCosts[product.id] ?? product.costPrice;
                     const margin = unitCost === undefined ? null : marginPercent(product.price, unitCost);
                     return (
                     <TableRow key={product.id} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors group">
