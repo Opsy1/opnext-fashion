@@ -29,19 +29,17 @@ function quantityOf(value) {
 }
 
 function getUnitPrice(product, item) {
-  let price = Number(product.price) || 0;
-  if (item.variantId) {
-    const variant = (product.variants || []).find((entry) => entry.id === item.variantId);
-    if (!variant) throw new HttpsError('failed-precondition', `${item.name}: the selected variant no longer exists.`);
-    price += Number(variant.priceModifier) || 0;
-  } else if ((product.variants || []).length) {
-    throw new HttpsError('failed-precondition', `${item.name}: select a size/color variant.`);
-  }
-  for (const selected of item.variations || []) {
-    const definition = (product.variations || []).find((entry) => entry.name === selected.name &&
-      String(entry.value || '').split(',').map((value) => value.trim()).includes(selected.value));
-    if (!definition) throw new HttpsError('failed-precondition', `${item.name}: a selected option is no longer available.`);
-    price += Number(definition.priceModifier) || 0;
+  const price = Number(product.price) || 0;
+  if (!item.variantId) throw new HttpsError('failed-precondition', `${item.name}: select a configured variation before confirming this sale.`);
+  const variant = (product.variants || []).find((entry) => entry.id === item.variantId);
+  if (!variant) throw new HttpsError('failed-precondition', `${item.name}: the selected variation no longer exists. Configure inventory and retry.`);
+  const attributes = variant.attributes || {
+    ...(variant.color ? { Color: variant.color } : {}),
+    ...(variant.size ? { Size: variant.size } : {}),
+  };
+  const stableAttributes = (value) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))));
+  if (item.variantAttributes && stableAttributes(item.variantAttributes) !== stableAttributes(attributes)) {
+    throw new HttpsError('failed-precondition', `${item.name}: the selected variation changed. Review the order.`);
   }
   if (Math.abs(price - Number(item.price)) > 0.01) {
     throw new HttpsError('failed-precondition', `${item.name}: the price changed. Review the order.`);
@@ -52,6 +50,7 @@ function getUnitPrice(product, item) {
 function changeStock(product, item, delta) {
   const quantity = quantityOf(item.quantity);
   if (quantity < 1) throw new HttpsError('invalid-argument', 'Sale quantities must be at least one.');
+  if (delta < 0 && product.status === 'inactive') throw new HttpsError('failed-precondition', `${item.name} is inactive and cannot be sold.`);
   if (item.variantId) {
     const variants = [...(product.variants || [])];
     const index = variants.findIndex((entry) => entry.id === item.variantId);
@@ -62,6 +61,8 @@ function changeStock(product, item, delta) {
     const stock = variants.reduce((sum, entry) => sum + quantityOf(entry.stock), 0);
     return { variants, stock, isAvailable: stock > 0 };
   }
+
+  if (delta < 0) throw new HttpsError('failed-precondition', `${item.name}: configure variation-level inventory before selling this item.`);
   const stock = quantityOf(product.stock) + delta * quantity;
   if (stock < 0) throw new HttpsError('failed-precondition', `${item.name} has insufficient stock.`);
   return { stock, isAvailable: stock > 0 };

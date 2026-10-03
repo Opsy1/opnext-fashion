@@ -17,6 +17,7 @@ export interface SaleLineInput {
   price: number;
   variantId?: string | null;
   variantLabel?: string | null;
+  variantAttributes?: Record<string, string>;
   size?: string | null;
   color?: string | null;
 }
@@ -24,17 +25,18 @@ export interface SaleLineInput {
 const quantityOf = (value: unknown) => Math.max(0, Math.floor(Number(value) || 0));
 
 const currentUnitPrice = (product: DocumentData, line: SaleLineInput) => {
-  let price = Number(product.price) || 0;
+  const price = Number(product.price) || 0;
   if (line.variantId) {
     const variant = ((product.variants || []) as ProductVariant[]).find((entry) => entry.id === line.variantId);
     if (!variant) throw new Error(`${line.name}: the selected variant no longer exists.`);
-    price += Number(variant.priceModifier) || 0;
-  }
-  for (const selected of (line as SaleLineInput & { variations?: Array<{ name: string; value: string }> }).variations || []) {
-    const definition = (product.variations || []).find((entry: { name: string; value: string }) =>
-      entry.name === selected.name && entry.value.split(',').map((value: string) => value.trim()).includes(selected.value));
-    if (!definition) throw new Error(`${line.name}: a selected option is no longer available.`);
-    price += Number(definition.priceModifier) || 0;
+    const attributes = variant.attributes || {
+      ...(variant.color ? { Color: variant.color } : {}),
+      ...(variant.size ? { Size: variant.size } : {}),
+    };
+    const stableAttributes = (value: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))));
+    if (line.variantAttributes && stableAttributes(line.variantAttributes) !== stableAttributes(attributes)) {
+      throw new Error(`${line.name}: the selected variation changed. Review the sale.`);
+    }
   }
   if (Math.abs(price - Number(line.price)) > 0.01) {
     throw new Error(`${line.name}: the price changed. Review the order before completing it.`);
@@ -49,9 +51,14 @@ const adjustInventory = (
 ) => {
   const quantity = quantityOf(line.quantity);
   if (quantity < 1) throw new Error('Sale quantities must be at least one.');
+  if (direction < 0 && product.status === 'inactive') throw new Error(`${line.name} is inactive and cannot be sold.`);
 
   if (product.variants?.length && !line.variantId) {
     throw new Error(`${line.name}: choose a specific size and color before completing this sale.`);
+  }
+
+  if (!product.variants?.length && direction < 0) {
+    throw new Error(`${line.name}: configure variation-level inventory before selling this item.`);
   }
 
   if (line.variantId) {

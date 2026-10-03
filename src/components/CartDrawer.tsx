@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { ProductVariation, CartItem } from '../types';
+import { getVariantLabel } from '../lib/products';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
 import { createShortImageLink, getImageViewerPath, getProductImageSources } from '../lib/utils';
@@ -38,6 +39,7 @@ export const CartDrawer = () => {
   const [paymentDetails, setPaymentDetails] = useState({ bankName: '', accountName: '', accountNumber: '' });
 
   const getMissingVariationNames = (item: CartItem, selectedVariations = item.selectedVariations || []) => {
+    if (item.product.variants?.length) return [];
     const requiredVariations = item.product.variations || [];
 
     return requiredVariations
@@ -46,7 +48,7 @@ export const CartDrawer = () => {
   };
 
   const itemsMissingVariations = items.filter((item) => getMissingVariationNames(item).length > 0);
-  const itemsMissingVariants = items.filter((item) => item.product.variants?.length && (
+  const itemsMissingVariants = items.filter((item) => !item.product.variants?.length || (
     !item.selectedVariant || item.selectedVariant.stock < item.quantity
   ));
   const hasMissingVariations = itemsMissingVariations.length > 0;
@@ -80,17 +82,7 @@ export const CartDrawer = () => {
   };
 
   const getItemPrice = (item: CartItem) => {
-    let itemPrice = item.product.price + (item.selectedVariant?.priceModifier || 0);
-
-    if (item.selectedVariations) {
-      item.selectedVariations.forEach((variation) => {
-        if (variation.priceModifier) {
-          itemPrice += variation.priceModifier;
-        }
-      });
-    }
-
-    return itemPrice;
+    return item.product.price;
   };
 
   const startCheckout = async () => {
@@ -103,7 +95,7 @@ export const CartDrawer = () => {
       return;
     }
 
-    const invalidVariantItem = items.find((item) => item.product.variants?.length && (
+    const invalidVariantItem = items.find((item) => !item.product.variants?.length || (
       !item.selectedVariant ||
       !item.product.variants.some((variant) => variant.id === item.selectedVariant?.id && variant.stock >= item.quantity)
     ));
@@ -146,14 +138,8 @@ export const CartDrawer = () => {
           quantity: item.quantity || 1,
           imageUrl: item.selectedImage || item.product.imageUrl || null,
           variantId: item.selectedVariant?.id || null,
-          variantLabel: item.selectedVariant?.label || null,
-          size: item.selectedVariant?.size || null,
-          color: item.selectedVariant?.color || null,
-          variations: (item.selectedVariations || []).map((variation) => ({
-            name: variation.name,
-            value: variation.value,
-            priceModifier: variation.priceModifier ?? null,
-          })),
+          variantAttributes: item.selectedVariant?.attributes || {},
+          variantLabel: item.selectedVariant ? getVariantLabel(item.selectedVariant, item.product.variationAttributes) : null,
         })),
         total,
         paymentMethod: 'bank_transfer',
@@ -165,7 +151,7 @@ export const CartDrawer = () => {
       let cartText = `*New Order Request*\n\nOrder reference: ${order.id}\nPayment: Bank transfer (awaiting confirmation)\n\n`;
       items.forEach((item) => {
         const itemPrice = getItemPrice(item);
-        const variantText = item.selectedVariant?.label ? ` - ${item.selectedVariant.label}` : '';
+        const variantText = item.selectedVariant ? ` - ${getVariantLabel(item.selectedVariant, item.product.variationAttributes)}` : '';
         cartText += `${BULLET_SYMBOL} ${item.product.name}${variantText} (x${item.quantity}) - ${NAIRA_SYMBOL}${(itemPrice * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
         if (item.selectedVariations?.length) {
           const variationText = item.selectedVariations.map((variation) => `${variation.name}: ${variation.value}`).join(', ');
@@ -262,7 +248,12 @@ export const CartDrawer = () => {
                           <div className="pr-2">
                             <h4 className="text-sm sm:text-base font-semibold text-gray-900 line-clamp-1">{item.product.name}</h4>
                             <p className="text-xs sm:text-sm text-gray-500 mt-0.5 uppercase tracking-wider">{item.product.category}</p>
-                            {item.product.variations && item.product.variations.length > 0 && (
+                            {item.selectedVariant && (
+                              <span className="mt-2 inline-flex rounded-md bg-gray-100 px-2 py-1 text-xs font-medium text-gray-700">
+                                {getVariantLabel(item.selectedVariant, item.product.variationAttributes)}
+                              </span>
+                            )}
+                            {!item.product.variants?.length && item.product.variations && item.product.variations.length > 0 && (
                               <div className="mt-2 space-y-2">
                                 {item.selectedVariations && item.selectedVariations.length > 0 && (
                                   <div className="flex flex-wrap gap-1.5">

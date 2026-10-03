@@ -2,7 +2,8 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function isAdmin() {
-      return request.auth != null && request.auth.token.email == 'opefayemi1@gmail.com';
+      return request.auth != null &&
+        (request.auth.token.email == 'opefayemi1@gmail.com' || request.auth.token.manager == true);
     }
 
     // Match all files in the storage bucket

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { collection, getDocs, query, orderBy, QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Product } from '../types';
+import { normalizeProduct } from '../lib/products';
 import { ProductCard } from '../components/ProductCard';
 import { Input } from '../components/ui/input';
 import { Button } from '../components/ui/button';
@@ -26,11 +27,8 @@ export const Shop = () => {
           orderBy('createdAt', 'desc')
         );
         const querySnapshot = await getDocs(q);
-        const productsData = querySnapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        })) as Product[];
-        setProducts(productsData);
+        const productsData = querySnapshot.docs.map((snapshot) => normalizeProduct(snapshot.id, snapshot.data() as any));
+        setProducts(productsData.filter((product) => product.status !== 'inactive'));
       } catch (error: any) {
         console.error("Error fetching products:", error);
         if (error?.code === 'permission-denied' || (error instanceof Error && error.message.includes('Missing or insufficient permissions'))) {

@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { doc, getDoc } from 'firebase/firestore';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { db } from '../lib/firebase';
 import { Product } from '../types';
 import { getProductImageSources } from '../lib/utils';
 
 export const ShortImageRedirect: React.FC = () => {
   const { productId, imageIndex } = useParams<{ productId: string; imageIndex?: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,43 +51,36 @@ export const ShortImageRedirect: React.FC = () => {
     fetchSharedImage();
   }, [imageIndex, productId]);
 
+  const returnToSource = () => {
+    const source = new URLSearchParams(location.search).get('returnTo');
+    const safeSource = source?.startsWith('/') && !source.startsWith('//') && !source.startsWith('/img/') && !source.startsWith('/view-image')
+      ? source
+      : '/shop';
+    navigate(safeSource);
+  };
+
   if (error) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
         <div className="text-center">
           <h2 className="text-xl text-gray-700">{error}</h2>
-          <button onClick={() => navigate('/')} className="mt-4 text-blue-600">
-            Go Home
+          <button onClick={returnToSource} className="mt-4 text-blue-600">
+            Back
           </button>
         </div>
       </div>
     );
   }
 
-  const handleDownload = () => {
-    if (!imageUrl) return;
-
-    const link = document.createElement('a');
-    link.href = imageUrl;
-    link.download = 'product-image';
-    link.click();
-  };
-
   return (
     <div className="min-h-screen bg-black flex flex-col items-center justify-center p-4">
       <div className="max-w-5xl w-full">
         <div className="flex justify-between items-center mb-4">
           <button
-            onClick={() => navigate(-1)}
+            onClick={returnToSource}
             className="text-white/70 hover:text-white text-sm font-medium flex items-center gap-2"
           >
             Back
-          </button>
-          <button
-            onClick={handleDownload}
-            className="text-white/70 hover:text-white text-sm font-medium flex items-center gap-2"
-          >
-            Download
           </button>
         </div>
         {imageUrl ? (

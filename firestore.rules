@@ -54,6 +54,11 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /purchases/{purchaseId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
     match /storeSettings/{settingId} {
       allow read: if isAuthenticated();
       allow create, update: if isAdmin();

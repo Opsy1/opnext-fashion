@@ -28,7 +28,7 @@ export const WhatsAppCommunity = () => {
           boxShadow: "0 0 20px rgba(37, 211, 102, 0.4)"
         }}
         whileTap={{ scale: 0.95 }}
-        className="fixed bottom-6 left-6 z-[60] flex items-center gap-3 p-4 pl-4 pr-6 rounded-full 
+        className="fixed bottom-4 left-4 z-[60] flex items-center gap-2 px-3 py-2 rounded-full
                    bg-[#25D366] text-white shadow-2xl backdrop-blur-sm group
                    transition-all duration-300 ease-out border border-white/20"
         id="whatsapp-community-button"
@@ -48,7 +48,7 @@ export const WhatsAppCommunity = () => {
         />
 
         {/* WhatsApp Icon SVG */}
-        <div className="relative flex items-center justify-center w-10 h-10">
+        <div className="relative flex h-7 w-7 items-center justify-center">
           <svg 
             viewBox="0 0 24 24" 
             className="w-full h-full fill-current"
@@ -60,10 +60,10 @@ export const WhatsAppCommunity = () => {
 
         {/* Text Content */}
         <div className="flex flex-col">
-          <span className="text-[12px] font-medium uppercase tracking-wider text-white/80 leading-none mb-0.5">
+          <span className="text-[9px] font-medium uppercase tracking-wider text-white/80 leading-none mb-0.5">
             Community
           </span>
-          <span className="text-base font-bold text-white whitespace-nowrap leading-none">
+          <span className="text-xs font-bold text-white whitespace-nowrap leading-none">
             Join Now
           </span>
         </div>

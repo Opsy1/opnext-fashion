@@ -35,13 +35,12 @@ export const ImageViewer: React.FC = () => {
     );
   }
 
-  const handleDownload = () => {
-    if (imageUrl) {
-      const link = document.createElement('a');
-      link.href = imageUrl;
-      link.download = 'product-image';
-      link.click();
-    }
+  const returnToSource = () => {
+    const source = new URLSearchParams(location.search).get('returnTo');
+    const safeSource = source?.startsWith('/') && !source.startsWith('//') && !source.startsWith('/img/') && !source.startsWith('/view-image')
+      ? source
+      : '/shop';
+    navigate(safeSource);
   };
 
   return (
@@ -49,16 +48,10 @@ export const ImageViewer: React.FC = () => {
       <div className="max-w-5xl w-full">
         <div className="flex justify-between items-center mb-4">
           <button
-            onClick={() => navigate(-1)}
+            onClick={returnToSource}
             className="text-white/70 hover:text-white text-sm font-medium flex items-center gap-2"
           >
             Back
-          </button>
-          <button
-            onClick={handleDownload}
-            className="text-white/70 hover:text-white text-sm font-medium flex items-center gap-2"
-          >
-            Download
           </button>
         </div>
         {imageUrl && (

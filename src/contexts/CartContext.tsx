@@ -69,7 +69,11 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
             : item
         );
       }
-      return [...prev, { ...createCartItem(product, variations || []), selectedVariant: variant }];
+      return [...prev, {
+        ...createCartItem(product, variations || []),
+        selectedVariant: variant,
+        selectedImage: variant?.imageUrl || product.imageUrl,
+      }];
     });
     setIsCartOpen(true);
   };
@@ -107,14 +111,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const total = items.reduce((sum, item) => {
-    let itemPrice = item.product.price + (item.selectedVariant?.priceModifier || 0);
-    if (item.selectedVariations) {
-      item.selectedVariations.forEach(v => {
-        if (v.priceModifier) {
-          itemPrice += v.priceModifier;
-        }
-      });
-    }
+    const itemPrice = item.product.price;
     return sum + (itemPrice * item.quantity);
   }, 0);
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ShoppingCart, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Product, ProductVariant } from '../types';
+import { getVariantLabel } from '../lib/products';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from './ui/button';
@@ -27,10 +28,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const productImages = product.images && product.images.length > 0
     ? product.images
     : [product.imageUrl];
+  const selectedVariant = product.variants?.find((variant) => variant.id === selectedVariantId);
+  const productDisplayImages = selectedVariant?.imageUrl
+    ? [selectedVariant.imageUrl, ...productImages.filter((image) => image !== selectedVariant.imageUrl)]
+    : productImages;
 
-  const isAvailable = product.variants?.length
-    ? product.variants.some((variant) => variant.stock > 0)
-    : (product.hasOwnProperty('isAvailable') ? product.isAvailable : product.stock > 0);
+  const isAvailable = product.status !== 'inactive' && !!product.variants?.length && product.variants.some((variant) => variant.stock > 0);
 
   const nextImage = () => setCurrentImageIndex((prev) => (prev + 1) % productImages.length);
   const prevImage = () => setCurrentImageIndex((prev) => (prev - 1 + productImages.length) % productImages.length);
@@ -50,7 +53,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
       }
       addToCart(product, [], selectedVariant);
     } else {
-      addToCart(product, []);
+      toast.error('This item needs variation-level inventory setup before it can be sold.');
+      return;
     }
     setIsQuickViewOpen(false);
   };
@@ -64,7 +68,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           render={<div className="aspect-[4/5] relative overflow-hidden bg-gray-50 flex items-center justify-center cursor-pointer" />}
         >
               <img 
-              src={product.imageUrl} 
+              src={selectedVariant?.imageUrl || product.imageUrl}
               alt={product.name} 
               className="object-cover w-full h-full transition-transform duration-700 ease-out group-hover:scale-105 cursor-pointer"
               referrerPolicy="no-referrer"
@@ -72,7 +76,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             
             {/* Badges Overlays */}
             <div className="absolute top-3 left-3 flex flex-col gap-2 z-10">
-              {!isAvailable && (
+              {product.status === 'inactive' && (
+                <Badge className="bg-gray-900 text-white hover:bg-gray-900 border-none font-semibold shadow-sm">
+                  Inactive
+                </Badge>
+              )}
+              {product.status !== 'inactive' && !product.variants?.length && (
+                <Badge className="bg-amber-700 text-white hover:bg-amber-700 border-none font-semibold shadow-sm">
+                  Variation setup needed
+                </Badge>
+              )}
+              {product.status !== 'inactive' && !!product.variants?.length && !isAvailable && (
                 <Badge className="bg-gray-900 text-white hover:bg-gray-900 border-none font-semibold shadow-sm">
                   Out of stock
                 </Badge>
@@ -94,7 +108,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 className="flex w-full h-full transition-transform duration-500 ease-in-out md:absolute md:inset-0"
                 style={{ transform: `translateX(-${currentImageIndex * 100}%)` }}
               >
-                 {productImages.map((src, index) => (
+                 {productDisplayImages.map((src, index) => (
                    <div key={index} className="w-full h-full flex-shrink-0 relative flex items-center justify-center p-4">
                      <img 
                        src={src} 
@@ -111,7 +125,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               </div>
               
               {/* Gallery Controls (only if multiple images) */}
-              {productImages.length > 1 && (
+              {productDisplayImages.length > 1 && (
                 <>
                   <button 
                     onClick={prevImage}
@@ -128,7 +142,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
                   {/* Gallery Indicators */}
                   <div className="absolute bottom-4 md:bottom-6 left-1/2 -translate-x-1/2 z-20 flex gap-1.5 p-1.5 md:p-2 bg-black/20 backdrop-blur-md rounded-full">
-                    {productImages.map((_, index) => (
+                    {productDisplayImages.map((_, index) => (
                       <button
                         key={index}
                         onClick={() => setCurrentImageIndex(index)}
@@ -161,15 +175,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                         <button
                           key={variant.id}
                           type="button"
-                          disabled={variant.stock <= 0}
-                          onClick={() => setSelectedVariantId(variant.id)}
+                          disabled={variant.stock <= 0 || product.status === 'inactive'}
+                          onClick={() => { setSelectedVariantId(variant.id); setCurrentImageIndex(0); }}
                           className={`flex min-h-11 items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm ${
-                            variant.stock <= 0 ? 'cursor-not-allowed border-gray-100 bg-gray-50 text-gray-400' :
+                            variant.stock <= 0 || product.status === 'inactive' ? 'cursor-not-allowed border-gray-100 bg-gray-50 text-gray-400' :
                             selectedVariantId === variant.id ? 'border-black bg-gray-50 text-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-500'
                           }`}
                         >
-                          <span>{variant.label || [variant.size, variant.color].filter(Boolean).join(' / ') || 'Standard'}</span>
-                          <span className="shrink-0 text-xs">{variant.stock > 0 ? `${variant.stock} available` : 'Sold out'}</span>
+                          <span>{getVariantLabel(variant, product.variationAttributes)}</span>
+                          <span className="shrink-0 text-xs">{product.status === 'inactive' ? 'Unavailable' : variant.stock > 0 ? `${variant.stock} available` : 'Sold out'}</span>
                         </button>
                       ))}
                     </div>
@@ -179,8 +193,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
               
               <div className="mt-auto pt-4 md:pt-8 border-t border-gray-100 pb-4 md:pb-0">
                 <div className="flex items-center justify-between mb-4 md:mb-6">
-                  <span className="text-xs md:text-sm font-medium text-gray-900">Availability</span>
-                  {isAvailable ? (
+                      <span className="text-xs md:text-sm font-medium text-gray-900">Availability</span>
+                  {product.status === 'inactive' ? (
+                    <span className="text-xs md:text-sm font-medium text-gray-500">Inactive</span>
+                  ) : !product.variants?.length ? (
+                    <span className="text-xs md:text-sm font-medium text-amber-700">Variation setup needed</span>
+                  ) : isAvailable ? (
                     <span className="text-xs md:text-sm font-medium text-green-600 flex items-center gap-1.5 md:gap-2">
                       <span className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-green-500"></span> In Stock
                     </span>
@@ -197,7 +215,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                   disabled={!isAvailable}
                 >
                   <ShoppingCart className="mr-2 h-4 w-4 md:h-5 md:w-5" />
-                  {!isAvailable ? 'Out of Stock' : 'Add to Cart'}
+                  {product.status === 'inactive' ? 'Unavailable' : !product.variants?.length ? 'Not Available' : !isAvailable ? 'Out of Stock' : 'Add to Cart'}
                 </Button>
               </div>
             </div>
@@ -210,6 +228,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         <div className="flex flex-col gap-1 mb-3">
           <h3 className="font-semibold text-sm md:text-base text-gray-900 leading-tight line-clamp-2" title={product.name}>{product.name}</h3>
           <span className="font-medium text-sm md:text-base text-gray-900 mt-0.5">₦{product.price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+          <span className="text-xs text-gray-500">{product.variants?.length ? `${product.variants.reduce((sum, variant) => sum + variant.stock, 0)} in stock total` : 'Variation setup needed'}</span>
         </div>
         
         {/* Always visible Add to Cart button */}
@@ -220,7 +239,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
             disabled={!isAvailable}
           >
             <ShoppingCart className="mr-1.5 h-3.5 w-3.5" />
-            {!isAvailable ? 'Sold Out' : 'Add to Cart'}
+            {product.status === 'inactive' ? 'Unavailable' : !product.variants?.length ? 'Not Available' : !isAvailable ? 'Sold Out' : 'Add to Cart'}
           </Button>
         </div>
       </div>

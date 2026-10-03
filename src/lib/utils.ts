@@ -16,7 +16,8 @@ export const getImageViewerPath = (product: Product, imageUrl?: string): string 
   const resolvedImageUrl = imageUrl || product.imageUrl;
   const imageIndex = Math.max(images.indexOf(resolvedImageUrl), 0);
   
-  return getSharedProductImagePath(product.id, imageIndex);
+  const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  return `${getSharedProductImagePath(product.id, imageIndex)}?returnTo=${encodeURIComponent(returnTo)}`;
 };
 
 /**
@@ -33,7 +34,8 @@ export const getWebsiteImageUrl = (firebaseUrl: string): string => {
 
   // Fallback to the old viewer if we don't have a product object
   // This is less ideal but necessary for the regex-based shortenUrlsForWhatsApp
-  return `${window.location.origin}/view-image?url=${encodeURIComponent(firebaseUrl)}`;
+  const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  return `${window.location.origin}/view-image?url=${encodeURIComponent(firebaseUrl)}&returnTo=${encodeURIComponent(returnTo)}`;
 };
 
 /**
@@ -79,5 +81,7 @@ export const getSharedProductImagePath = (productId: string, imageIndex = 0): st
  */
 export const createShortImageLink = (product: Product, imageUrl?: string): string => {
   if (!product.id) return '';
-  return `${window.location.origin}${getImageViewerPath(product, imageUrl)}`;
+  const images = getProductImageSources(product);
+  const imageIndex = Math.max(images.indexOf(imageUrl || product.imageUrl), 0);
+  return `${window.location.origin}${getSharedProductImagePath(product.id, imageIndex)}`;
 };

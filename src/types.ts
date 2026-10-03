@@ -6,10 +6,12 @@ export interface ProductVariation {
 
 export interface ProductVariant {
   id: string;
-  label: string;
+  attributes: Record<string, string>;
+  stock: number;
+  imageUrl?: string;
+  label?: string;
   size?: string;
   color?: string;
-  stock: number;
   priceModifier?: number;
 }
 
@@ -22,8 +24,10 @@ export interface Product {
   images?: string[];
   category: string;
   stock: number;
+  status?: 'active' | 'inactive';
   isAvailable?: boolean;
   createdAt?: number;
+  variationAttributes?: string[];
   variations?: ProductVariation[];
   variants?: ProductVariant[];
 }
