@@ -25,18 +25,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const [isQuickViewOpen, setIsQuickViewOpen] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [selectedVariantId, setSelectedVariantId] = useState('');
-  const productImages = product.images && product.images.length > 0
-    ? product.images
-    : [product.imageUrl];
+  const productImages = [...new Set([product.imageUrl, ...(product.images || [])].filter(Boolean))];
   const selectedVariant = product.variants?.find((variant) => variant.id === selectedVariantId);
-  const productDisplayImages = selectedVariant?.imageUrl
-    ? [selectedVariant.imageUrl, ...productImages.filter((image) => image !== selectedVariant.imageUrl)]
-    : productImages;
+  const productDisplayImages = [...new Set([
+    ...productImages,
+    ...(product.variants || []).map((variant) => variant.imageUrl).filter((image): image is string => !!image),
+  ])];
 
   const isAvailable = product.status !== 'inactive' && !!product.variants?.length && product.variants.some((variant) => variant.stock > 0);
 
-  const nextImage = () => setCurrentImageIndex((prev) => (prev + 1) % productImages.length);
-  const prevImage = () => setCurrentImageIndex((prev) => (prev - 1 + productImages.length) % productImages.length);
+  const nextImage = () => setCurrentImageIndex((prev) => (prev + 1) % productDisplayImages.length);
+  const prevImage = () => setCurrentImageIndex((prev) => (prev - 1 + productDisplayImages.length) % productDisplayImages.length);
 
   const handleAddToCart = () => {
     if (!user) {
@@ -176,7 +175,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                           key={variant.id}
                           type="button"
                           disabled={variant.stock <= 0 || product.status === 'inactive'}
-                          onClick={() => { setSelectedVariantId(variant.id); setCurrentImageIndex(0); }}
+                          onClick={() => {
+                            setSelectedVariantId(variant.id);
+                            const imageIndex = productDisplayImages.indexOf(variant.imageUrl || '');
+                            if (imageIndex >= 0) setCurrentImageIndex(imageIndex);
+                          }}
                           className={`flex min-h-11 items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm ${
                             variant.stock <= 0 || product.status === 'inactive' ? 'cursor-not-allowed border-gray-100 bg-gray-50 text-gray-400' :
                             selectedVariantId === variant.id ? 'border-black bg-gray-50 text-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-500'

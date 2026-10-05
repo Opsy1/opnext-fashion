@@ -1,22 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, addDoc, deleteDoc, doc, runTransaction } from 'firebase/firestore';
+import { collection, getDocs, addDoc, deleteDoc, doc, runTransaction, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
 import { Product, ProductVariation, ProductVariant } from '../types';
 import { useAuth } from '../contexts/AuthContext';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/dialog';
-import { Plus, Pencil, Trash2, Box, Tag, RefreshCw, ClipboardList, BarChart3, ShoppingCart, CreditCard, Users, LayoutDashboard, Truck, Store, Contact, FileText, Settings, Landmark, Menu, X } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/dialog';
+import { Plus, Pencil, Trash2, Box, Tag, RefreshCw, ClipboardList, BarChart3, ShoppingCart, CreditCard, Users, LayoutDashboard, Truck, Store, Menu, X, Eye, Landmark, Power } from 'lucide-react';
 import { toast } from 'sonner';
 import { getImageViewerPath } from '../lib/utils';
 import { AdminOperations } from '../components/AdminOperations';
 import { AdminNotifications } from '../components/AdminNotifications';
 import { getVariantLabel, normalizeProduct } from '../lib/products';
-import { marginPercent } from '../lib/costing';
+import { categoryDocumentId, normalizeCategoryName } from '../lib/categories';
 
 type AdminSection = 'overview' | 'orders' | 'inventory' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
 
@@ -34,10 +34,15 @@ export const Admin = () => {
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imagesToDelete, setImagesToDelete] = useState<string[]>([]);
   const [newAttributeName, setNewAttributeName] = useState('');
+  const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
+  const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
+  const [categoryDraft, setCategoryDraft] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
 
   const totalStock = products.reduce((sum, product) => sum + (product.variants || []).reduce((variantSum, variant) => variantSum + Math.max(0, Number(variant.stock) || 0), 0), 0);
   const legacyStock = products.reduce((sum, product) => sum + (!product.variants?.length ? Math.max(0, Number(product.stock) || 0) : 0), 0);
   const skuCount = products.reduce((sum, product) => sum + (product.variants?.length || 0), 0);
+  const lowStockCount = products.reduce((sum, product) => sum + (product.variants || []).filter((variant) => Number(variant.stock) > 0 && Number(variant.stock) <= 3).length, 0);
   const outOfStockCount = products.filter((product) => product.variants?.length
     ? product.variants.every((variant) => Number(variant.stock) <= 0)
     : (product.hasOwnProperty('isAvailable') ? !product.isAvailable : product.stock === 0)).length;
@@ -76,8 +81,12 @@ export const Admin = () => {
 
   const fetchProducts = async () => {
     try {
-      const querySnapshot = await getDocs(collection(db, 'products'));
+      const [querySnapshot, categorySnapshot] = await Promise.all([
+        getDocs(collection(db, 'products')),
+        getDocs(collection(db, 'categories')),
+      ]);
       const productsData = querySnapshot.docs.map((snapshot) => normalizeProduct(snapshot.id, snapshot.data() as any));
+      setCategories(categorySnapshot.docs.map((snapshot) => ({ id: snapshot.id, name: String(snapshot.data().name || '') })).filter((entry) => entry.name).sort((left, right) => left.name.localeCompare(right.name)));
       setProducts(productsData);
     } catch (error: any) {
       console.error("Error fetching products:", error);
@@ -94,7 +103,33 @@ export const Admin = () => {
     }
   };
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  const createCategory = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const name = categoryDraft.trim().replace(/\s+/g, ' ');
+    const id = categoryDocumentId(name);
+    if (!name || !id) {
+      toast.error('Enter a category name using letters or numbers.');
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      const categoryRef = doc(db, 'categories', id);
+      await runTransaction(db, async (transaction) => {
+        const existing = await transaction.get(categoryRef);
+        if (existing.exists()) throw new Error('A category with this spelling already exists.');
+        transaction.set(categoryRef, { name, normalizedName: normalizeCategoryName(name), createdAt: new Date(), createdBy: user?.uid || '' });
+      });
+      setCategories((current) => [...current, { id, name }].sort((left, right) => left.name.localeCompare(right.name)));
+      setCategoryDraft('');
+      toast.success(`Category “${name}” created.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not create this category.');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: value }));
   };
@@ -107,6 +142,12 @@ export const Admin = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    const selectedCategory = categories.find((category) => normalizeCategoryName(category.name) === normalizeCategoryName(formData.category));
+    if (!selectedCategory) {
+      toast.error('Choose a category from the managed category list.');
+      return;
+    }
 
     if (formData.variationAttributes.length === 0 || formData.variants.length === 0) {
       toast.error('Add at least one attribute and one stocked variation line.');
@@ -178,7 +219,7 @@ export const Admin = () => {
         price: parseFloat(formData.price),
         imageUrl: finalImageUrl,
         images: finalImages,
-        category: formData.category,
+        category: selectedCategory.name,
         status: formData.status,
         stock: editingProduct?.stock || 0,
         isAvailable: editingProduct?.isAvailable ?? true,
@@ -302,6 +343,18 @@ export const Admin = () => {
     }
   };
 
+  const toggleProductStatus = async (product: Product) => {
+    const nextStatus = product.status === 'inactive' ? 'active' : 'inactive';
+    try {
+      await updateDoc(doc(db, 'products', product.id), { status: nextStatus });
+      setProducts((current) => current.map((entry) => entry.id === product.id ? { ...entry, status: nextStatus } : entry));
+      toast.success(`${product.name} is now ${nextStatus}.`);
+    } catch (error) {
+      console.error('Could not update product status:', error);
+      toast.error('Could not update this product status.');
+    }
+  };
+
   const openEditDialog = (product: Product) => {
     setEditingProduct(product);
     setNewAttributeName('');
@@ -361,10 +414,7 @@ export const Admin = () => {
       { id: 'vendors' as AdminSection, label: 'Vendors', icon: Store },
     ] },
     { label: 'Business', items: [
-      { id: 'customers' as AdminSection, label: 'Customers', icon: Contact },
       { id: 'payments' as AdminSection, label: 'Payment Accounts', icon: Landmark },
-      { id: 'reports' as AdminSection, label: 'Reports', icon: FileText },
-      { id: 'settings' as AdminSection, label: 'Settings', icon: Settings },
       { id: 'staff' as AdminSection, label: 'Staff Access', icon: Users },
     ] },
   ] : [{
@@ -375,7 +425,7 @@ export const Admin = () => {
     ],
   }];
   const activeSectionLabel = navigationGroups.flatMap((group) => group.items).find((item) => item.id === activeTab)?.label || 'Admin';
-  const unavailableSections = ['customers', 'reports', 'settings'];
+  const unavailableSections: string[] = [];
 
   return (
     <div className="flex min-h-screen flex-1 bg-[#f4f5f4]">
@@ -404,7 +454,7 @@ export const Admin = () => {
 
       <div className="flex min-w-0 flex-1 flex-col">
       <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 sm:px-6 lg:px-8">
-        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
           <button type="button" aria-label="Open navigation" aria-expanded={sidebarOpen} aria-controls="admin-sidebar" onClick={() => setSidebarOpen((open) => !open)} className="-ml-2 shrink-0 p-2 text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 md:hidden"><Menu className="h-5 w-5" /></button>
           <div className="min-w-0">
             <h1 className="truncate text-lg font-bold leading-tight text-gray-900">{activeSectionLabel}</h1>
@@ -412,6 +462,9 @@ export const Admin = () => {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-3 text-sm font-medium">
+          <Link to="/" className="inline-flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-gray-700 hover:bg-gray-50" aria-label="Back to storefront">
+            <Store className="h-4 w-4" /><span className="hidden sm:inline">View storefront</span>
+          </Link>
           <span className="hidden truncate text-gray-600 sm:inline-block">{user.email}</span>
           <AdminNotifications userId={user.uid} onViewOrders={() => setActiveTab('orders')} />
           <div className="flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-gray-100 font-bold text-gray-900">
@@ -423,8 +476,25 @@ export const Admin = () => {
       <main className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
         {unavailableSections.includes(activeTab) && <section className="rounded-lg border border-dashed border-gray-300 bg-white px-6 py-16 text-center"><h2 className="text-lg font-semibold text-gray-900">{activeSectionLabel}</h2><p className="mt-2 text-sm text-gray-500">This section is not available yet.</p></section>}
 
-        {/* Stats Section */}
-        {isAdmin && activeTab === 'overview' && <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+        {isAdmin && activeTab === 'overview' && <section className="overflow-hidden rounded-3xl bg-[#17221d] p-6 text-white shadow-sm sm:p-8">
+          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+            <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-200">Store workspace</p><h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{`${new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening'}, ${user.displayName?.trim() || user.email?.split('@')[0] || 'there'}.`}</h1><p className="mt-2 max-w-xl text-sm leading-relaxed text-white/70">Review today’s sales, respond to orders, and keep product availability up to date.</p></div>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" onClick={() => setActiveTab('orders')} className="bg-white text-gray-900 hover:bg-gray-100"><ClipboardList className="mr-2 h-4 w-4" />Review orders</Button>
+              <Button type="button" variant="outline" onClick={() => setActiveTab('inventory')} className="border-white/30 bg-white/5 text-white hover:bg-white/10"><Plus className="mr-2 h-4 w-4" />Manage products</Button>
+              <Button type="button" variant="outline" onClick={() => setActiveTab('pos')} className="border-white/30 bg-white/5 text-white hover:bg-white/10"><ShoppingCart className="mr-2 h-4 w-4" />Record a sale</Button>
+            </div>
+          </div>
+          <div className="mt-7 grid gap-3 sm:grid-cols-2">
+            <button type="button" onClick={() => setActiveTab('orders')} className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/5 p-4 text-left transition-colors hover:bg-white/10"><span><span className="block text-sm font-semibold">Orders needing attention</span><span className="mt-1 block text-xs text-white/60">Check payment reports and approve ready orders</span></span><span className="ml-4 rounded-full bg-amber-300 px-3 py-1 text-sm font-bold text-gray-900">Open</span></button>
+            <button type="button" onClick={() => setActiveTab('inventory')} className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/5 p-4 text-left transition-colors hover:bg-white/10"><span><span className="block text-sm font-semibold">Low stock variations</span><span className="mt-1 block text-xs text-white/60">Review SKUs with 1–3 units remaining</span></span><span className="ml-4 rounded-full bg-white/15 px-3 py-1 text-sm font-bold">{lowStockCount}</span></button>
+          </div>
+        </section>}
+
+        <AdminOperations products={products} operatorId={user.uid} operatorName={user.displayName || user.email || 'Staff'} isManager={isAdmin} canSell={isAdmin || canSell} activeTab={activeTab} onInventoryChanged={fetchProducts} onPurchaseCostsChange={setPurchaseCosts} />
+
+        {/* Inventory and catalog summary follows the sales panel on the dashboard. */}
+        {isAdmin && activeTab === 'overview' && <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
             <div className="flex justify-between items-start mb-4">
               <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Units In Stock</div>
@@ -448,7 +518,7 @@ export const Admin = () => {
               <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider">Avg. Price</div>
               <div className="p-2 bg-purple-50 rounded-lg text-purple-600"><RefreshCw className="h-4 w-4" /></div>
             </div>
-            <div className="text-3xl font-extrabold text-gray-900">
+            <div className="break-words text-2xl font-extrabold tabular-nums text-gray-900 sm:text-3xl">
               ₦{products.length > 0 ? (products.reduce((sum, p) => sum + p.price, 0) / products.length).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}
             </div>
             <div className="mt-2 text-sm font-medium text-gray-400">Per item average</div>
@@ -472,10 +542,16 @@ export const Admin = () => {
           </div>
         </div>}
 
-        <AdminOperations products={products} operatorId={user.uid} isManager={isAdmin} canSell={isAdmin || canSell} activeTab={activeTab} onInventoryChanged={fetchProducts} onPurchaseCostsChange={setPurchaseCosts} />
-
         {/* Inventory Table Section */}
         {isAdmin && activeTab === 'inventory' && <>
+        <section className="mb-5 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
+          <div className="mb-4"><h2 className="text-lg font-bold text-gray-900">Product categories</h2><p className="mt-1 text-sm text-gray-500">Create each category once. Product forms will use these names so spelling and capitalization stay consistent.</p></div>
+          <form onSubmit={createCategory} className="flex flex-col gap-3 sm:flex-row">
+            <Input value={categoryDraft} onChange={(event) => setCategoryDraft(event.target.value)} placeholder="New category name" aria-label="New category name" maxLength={60} required />
+            <Button type="submit" disabled={savingCategory || !categoryDraft.trim()} className="shrink-0 bg-black text-white hover:bg-gray-800"><Plus className="mr-2 h-4 w-4" />{savingCategory ? 'Saving…' : 'Create category'}</Button>
+          </form>
+          <div className="mt-4 flex flex-wrap gap-2">{categories.length ? categories.map((category) => <span key={category.id} className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1.5 text-sm text-gray-700">{category.name}</span>) : <span className="text-sm text-amber-700">Create a category before adding products.</span>}</div>
+        </section>
         <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
           <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row justify-between items-center bg-white gap-4">
             <div>
@@ -521,7 +597,10 @@ export const Admin = () => {
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="category" className="text-sm font-semibold text-gray-700">Category</Label>
-                      <Input id="category" name="category" value={formData.category} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="e.g. Accessories" />
+                      <select id="category" name="category" value={formData.category} onChange={handleInputChange} required className="h-11 w-full rounded-xl border border-input bg-white px-3 text-sm">
+                        <option value="">Choose a category</option>
+                        {categories.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}
+                      </select>
                     </div>
                     <div className="space-y-3">
                       <div>
@@ -653,7 +732,7 @@ export const Admin = () => {
                 ) : (
                   products.map((product) => {
                     const unitCost = purchaseCosts[product.id] ?? product.costPrice;
-                    const margin = unitCost === undefined ? null : marginPercent(product.price, unitCost);
+                    const margin = unitCost === undefined ? null : product.price - unitCost;
                     return (
                     <TableRow key={product.id} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors group">
                       <TableCell className="py-4 px-6">
@@ -661,10 +740,10 @@ export const Admin = () => {
                           <div className="h-14 w-12 shrink-0 rounded-lg overflow-hidden border border-gray-100 bg-white cursor-pointer" onClick={() => window.open(getImageViewerPath(product, product.imageUrl), '_blank')}>
                             <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <p className="font-semibold text-gray-900 text-sm line-clamp-1">{product.name}</p>
                             <p className="text-xs text-gray-500 mt-0.5 line-clamp-1 md:hidden">{product.category}</p>
-                            {!!product.variants?.length && <div className="mt-2 flex max-w-[420px] gap-2 overflow-x-auto pb-1">{product.variants.map((variant) => <div key={variant.id} className="flex min-w-[120px] items-center gap-2 rounded-md border border-gray-200 bg-white p-1.5"><img src={variant.imageUrl || product.imageUrl} alt={getVariantLabel(variant, product.variationAttributes)} className="h-10 w-9 shrink-0 rounded object-cover" /><span className="min-w-0"><span className="block truncate text-[11px] font-medium text-gray-700">{getVariantLabel(variant, product.variationAttributes)}</span><span className="block text-[11px] text-gray-500">{variant.stock} on hand</span></span></div>)}</div>}
+                            <p className="mt-1 text-xs text-gray-500">{product.variants?.length || 0} variation lines</p>
                           </div>
                         </div>
                       </TableCell>
@@ -672,7 +751,7 @@ export const Admin = () => {
                       <TableCell className="py-4 px-6 text-right text-sm text-gray-500">{unitCost === undefined ? <span title="No purchase receipt recorded yet">—</span> : `₦${unitCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</TableCell>
                       <TableCell className="py-4 px-6 text-right font-medium text-gray-900 text-sm">₦{product.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                       <TableCell className="py-4 px-6 text-right text-sm">
-                        {margin === null ? <span className="text-gray-400">—</span> : <span className={margin >= 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-red-600'}>{margin.toFixed(1)}%</span>}
+                        {margin === null ? <span className="text-gray-400">—</span> : <span className={margin >= 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-red-600'}>{`₦${margin.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</span>}
                       </TableCell>
                       <TableCell className="py-4 px-6 text-center">
                         {!product.variants?.length ? (
@@ -693,8 +772,14 @@ export const Admin = () => {
                       </TableCell>
                       <TableCell className="py-4 px-6 text-right">
                         <div className="flex justify-end gap-2">
+                          <Button variant="outline" size="icon" aria-label={`View ${product.name}`} className="h-8 w-8 rounded-lg bg-white border-gray-200 text-gray-600 hover:text-black shadow-sm" onClick={() => setViewingProduct(product)}>
+                            <Eye className="h-4 w-4" />
+                          </Button>
                           <Button variant="outline" size="icon" aria-label={`Edit ${product.name}`} className="h-8 w-8 rounded-lg bg-white border-gray-200 text-gray-600 hover:text-black shadow-sm" onClick={() => openEditDialog(product)}>
                             <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button variant="outline" size="icon" aria-label={`${product.status === 'inactive' ? 'Activate' : 'Deactivate'} ${product.name}`} title={product.status === 'inactive' ? 'Activate product' : 'Deactivate product'} className={`h-8 w-8 rounded-lg bg-white shadow-sm ${product.status === 'inactive' ? 'border-emerald-200 text-emerald-700 hover:bg-emerald-50' : 'border-amber-200 text-amber-700 hover:bg-amber-50'}`} onClick={() => void toggleProductStatus(product)}>
+                            <Power className="h-4 w-4" />
                           </Button>
                           <Button variant="outline" size="icon" aria-label={`Delete ${product.name}`} className="h-8 w-8 rounded-lg bg-white border-gray-200 text-red-500 hover:text-white hover:bg-red-500 hover:border-red-500 shadow-sm transition-colors" onClick={() => handleDelete(product.id)}>
                             <Trash2 className="h-4 w-4" />
@@ -710,6 +795,16 @@ export const Admin = () => {
           </div>
         </div>
         </>}
+        <Dialog open={!!viewingProduct} onOpenChange={(open) => { if (!open) setViewingProduct(null); }}>
+          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+            <DialogHeader><DialogTitle>{viewingProduct?.name}</DialogTitle><DialogDescription>Product details, gallery, and variation stock.</DialogDescription></DialogHeader>
+            {viewingProduct && <div className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-[160px_1fr]"><img src={viewingProduct.imageUrl} alt={viewingProduct.name} className="h-48 w-full rounded-lg bg-gray-100 object-cover sm:h-40" /><div className="space-y-2 text-sm"><p className="text-gray-600">{viewingProduct.description}</p><p><span className="text-gray-500">Category:</span> {viewingProduct.category || '—'}</p><p><span className="text-gray-500">Selling price:</span> ₦{Number(viewingProduct.price).toLocaleString('en-NG', { minimumFractionDigits: 2 })}</p><p><span className="text-gray-500">Status:</span> {viewingProduct.status || 'active'}</p></div></div>
+              {!!viewingProduct.images?.length && <div><h3 className="mb-2 text-sm font-semibold">Product images</h3><div className="flex gap-2 overflow-x-auto">{viewingProduct.images.map((image, index) => <img key={`${image}-${index}`} src={image} alt={`${viewingProduct.name} ${index + 1}`} className="h-24 w-20 shrink-0 rounded-md object-cover" />)}</div></div>}
+              <div><h3 className="mb-2 text-sm font-semibold">Variations and stock</h3>{viewingProduct.variants?.length ? <div className="divide-y rounded-lg border">{viewingProduct.variants.map((variant) => <div key={variant.id} className="flex items-center gap-3 p-3"><img src={variant.imageUrl || viewingProduct.imageUrl} alt={getVariantLabel(variant, viewingProduct.variationAttributes)} className="h-14 w-12 rounded object-cover" /><div className="min-w-0 flex-1"><p className="font-medium">{getVariantLabel(variant, viewingProduct.variationAttributes)}</p><p className="text-xs text-gray-500">{Object.entries(variant.attributes || {}).map(([key, value]) => `${key}: ${value}`).join(' · ')}</p></div><span className="shrink-0 text-sm font-semibold">{variant.stock} units</span></div>)}</div> : <p className="text-sm text-gray-500">No variation stock configured.</p>}</div>
+            </div>}
+          </DialogContent>
+        </Dialog>
       </main>
       </div>
     </div>

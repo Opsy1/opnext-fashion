@@ -157,7 +157,7 @@ export const Home = () => {
           <div className="max-w-2xl space-y-8">
             <div className="inline-flex items-center rounded-full border border-gray-200 bg-white/60 backdrop-blur-md px-4 py-2 text-sm font-medium text-gray-900 shadow-sm">
               <span className="flex h-2.5 w-2.5 rounded-full bg-green-500 mr-2.5 animate-pulse"></span>
-              Spring Collection 2026
+              The Opnext edit
             </div>
             <h1 className="text-5xl md:text-7xl lg:text-8xl font-bold tracking-tighter text-gray-900 leading-[1.05]">
               Elevate your <br/> everyday life.
@@ -169,6 +169,10 @@ export const Home = () => {
               <Button size="lg" className="bg-black text-white hover:bg-gray-800 rounded-full h-14 px-8 text-base shadow-xl shadow-black/10 transition-transform duration-300 hover:scale-[1.02]" onClick={() => navigate('/shop')}>
                 Shop Collection <ArrowRight className="ml-2 h-5 w-5" />
               </Button>
+            </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-2 pt-2 text-sm font-medium text-gray-700">
+              <span>Live size and color availability</span>
+              <span>Sign in to track your orders</span>
             </div>
           </div>
         </div>

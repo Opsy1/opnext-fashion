@@ -34,6 +34,8 @@ export const Navbar = () => {
   const [isResetMode, setIsResetMode] = useState(false);
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [businessName, setBusinessName] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -95,12 +97,17 @@ export const Navbar = () => {
     setLoading(true);
     try {
       if (isSignUp) {
+        if (!fullName.trim()) {
+          toast.error('Please enter your full name');
+          setLoading(false);
+          return;
+        }
         if (!phoneNumber) {
           toast.error('Please enter your phone number');
           setLoading(false);
           return;
         }
-        await signUpWithEmail(email, password, phoneNumber);
+        await signUpWithEmail(email, password, fullName, phoneNumber, businessName);
         toast.success('Successfully signed up!');
       } else {
         await loginWithEmail(email, password);
@@ -109,6 +116,8 @@ export const Navbar = () => {
       setIsAuthOpen(false);
       setEmail('');
       setPhoneNumber('');
+      setFullName('');
+      setBusinessName('');
       setPassword('');
       setIsResetMode(false);
     } catch (error: any) {
@@ -275,10 +284,40 @@ export const Navbar = () => {
             </div>
             {isSignUp && (
               <div className="space-y-2">
+                <Label htmlFor="fullName" className="font-semibold text-gray-700">Full Name</Label>
+                <Input
+                  id="fullName"
+                  type="text"
+                  autoComplete="name"
+                  placeholder="John Doe"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                  className="bg-gray-50 border-gray-200"
+                />
+              </div>
+            )}
+            {isSignUp && (
+              <div className="space-y-2">
+                <Label htmlFor="businessName" className="font-semibold text-gray-700">Business Name <span className="font-normal text-gray-500">(optional)</span></Label>
+                <Input
+                  id="businessName"
+                  type="text"
+                  autoComplete="organization"
+                  placeholder="Your Business Name"
+                  value={businessName}
+                  onChange={(e) => setBusinessName(e.target.value)}
+                  className="bg-gray-50 border-gray-200"
+                />
+              </div>
+            )}
+            {isSignUp && (
+              <div className="space-y-2">
                 <Label htmlFor="phoneNumber" className="font-semibold text-gray-700">Phone Number</Label>
                 <Input
                   id="phoneNumber"
                   type="tel"
+                  autoComplete="tel"
                   placeholder="+1 (555) 000-0000"
                   value={phoneNumber}
                   onChange={(e) => setPhoneNumber(e.target.value)}

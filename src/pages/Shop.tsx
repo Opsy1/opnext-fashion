@@ -4,17 +4,20 @@ import { db } from '../lib/firebase';
 import { Product } from '../types';
 import { normalizeProduct } from '../lib/products';
 import { ProductCard } from '../components/ProductCard';
+import { normalizeCategoryName } from '../lib/categories';
 import { Input } from '../components/ui/input';
 import { Button } from '../components/ui/button';
-import { Search, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 
 export const Shop = () => {
   const [products, setProducts] = useState<Product[]>([]);
+  const [storeCategories, setStoreCategories] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [currentPage, setCurrentPage] = useState(1);
+  const [sortOrder, setSortOrder] = useState<'newest' | 'price-low' | 'price-high'>('newest');
 
   const PRODUCTS_PER_PAGE = 12;
 
@@ -26,9 +29,23 @@ export const Shop = () => {
           collection(db, 'products'), 
           orderBy('createdAt', 'desc')
         );
-        const querySnapshot = await getDocs(q);
-        const productsData = querySnapshot.docs.map((snapshot) => normalizeProduct(snapshot.id, snapshot.data() as any));
-        setProducts(productsData.filter((product) => product.status !== 'inactive'));
+        const [querySnapshot, categorySnapshot] = await Promise.all([
+          getDocs(q),
+          getDocs(collection(db, 'categories')),
+        ]);
+        const managedCategories = categorySnapshot.docs.map((snapshot) => String(snapshot.data().name || '').trim()).filter(Boolean);
+        const categoryByKey = new Map(managedCategories.map((name) => [normalizeCategoryName(name), name]));
+        const productsData = querySnapshot.docs.map((snapshot) => {
+          const product = normalizeProduct(snapshot.id, snapshot.data() as any);
+          return { ...product, category: categoryByKey.get(normalizeCategoryName(product.category || '')) || product.category };
+        }).filter((product) => product.status !== 'inactive');
+        const names = [...managedCategories];
+        for (const product of productsData) {
+          const name = String(product.category || '').trim();
+          if (name && !names.some((existing) => normalizeCategoryName(existing) === normalizeCategoryName(name))) names.push(name);
+        }
+        setStoreCategories(names.sort((left, right) => left.localeCompare(right)));
+        setProducts(productsData);
       } catch (error: any) {
         console.error("Error fetching products:", error);
         if (error?.code === 'permission-denied' || (error instanceof Error && error.message.includes('Missing or insufficient permissions'))) {
@@ -53,14 +70,18 @@ export const Shop = () => {
     setCurrentPage(1);
   }, [searchQuery, activeCategory]);
 
-  const categories = ['All', ...Array.from(new Set(products.map(p => p.category)))];
+  const categories = ['All', ...storeCategories];
 
   const filteredProducts = products.filter(product => {
     const matchesSearch = product.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
                           product.description.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = activeCategory === 'All' || product.category === activeCategory;
+    const matchesCategory = activeCategory === 'All' || normalizeCategoryName(product.category || '') === normalizeCategoryName(activeCategory);
     return matchesSearch && matchesCategory;
-  });
+  }).sort((left, right) => sortOrder === 'price-low'
+    ? left.price - right.price
+    : sortOrder === 'price-high'
+      ? right.price - left.price
+      : 0);
 
   const totalPages = Math.ceil(filteredProducts.length / PRODUCTS_PER_PAGE);
   const paginatedProducts = filteredProducts.slice(
@@ -71,12 +92,17 @@ export const Shop = () => {
   return (
     <div className="flex-1 bg-white min-h-screen pt-8 pb-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="mb-12">
-          <h1 className="text-4xl font-bold tracking-tight text-gray-900 sm:text-5xl mb-4">All Products</h1>
-          <p className="text-lg text-gray-500">Discover our complete collection of premium essentials.</p>
+        <div className="relative mb-10 overflow-hidden rounded-3xl bg-[#f4f1ec] px-6 py-10 sm:px-10 sm:py-12">
+          <div className="absolute -right-12 -top-24 h-64 w-64 rounded-full bg-white/70 blur-2xl" />
+          <div className="relative max-w-2xl">
+            <p className="mb-3 text-xs font-bold uppercase tracking-[0.22em] text-gray-500">Opnext Style · Shop</p>
+            <h1 className="text-4xl font-bold tracking-tight text-gray-900 sm:text-5xl">Find your next favourite.</h1>
+            <p className="mt-4 max-w-xl text-base leading-relaxed text-gray-600">Browse the collection, choose your preferred option, and see live availability before adding it to your cart.</p>
+          </div>
         </div>
         
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-10" id="categories">
+        <div className="mb-6 flex flex-col gap-5" id="categories">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex overflow-x-auto pb-4 -mx-4 px-4 sm:mx-0 sm:px-0 gap-3 no-scrollbar flex-1">
             {categories.map((category) => (
               <button
@@ -93,7 +119,7 @@ export const Shop = () => {
             ))}
           </div>
           
-          <div className="relative w-full md:w-80 shrink-0">
+          <div className="relative w-full lg:w-80 shrink-0">
             <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
               <Search className="h-4 w-4 text-gray-400" />
             </div>
@@ -104,6 +130,11 @@ export const Shop = () => {
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-11 h-12 w-full rounded-full border-gray-200 bg-gray-50/50 focus-visible:ring-black shadow-sm"
             />
+          </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-4">
+            <p className="text-sm text-gray-600"><span className="font-semibold text-gray-900">{filteredProducts.length}</span> {filteredProducts.length === 1 ? 'item' : 'items'}{activeCategory !== 'All' ? ` in ${activeCategory}` : ''}</p>
+            <label className="flex items-center gap-2 text-sm text-gray-600"><SlidersHorizontal className="h-4 w-4" /><span>Sort</span><select aria-label="Sort products" value={sortOrder} onChange={(event) => setSortOrder(event.target.value as typeof sortOrder)} className="h-10 rounded-lg border border-gray-200 bg-white px-3 font-medium text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black"><option value="newest">Recommended</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option></select></label>
           </div>
         </div>
 
@@ -128,7 +159,7 @@ export const Shop = () => {
           </div>
         ) : (
           <div className="space-y-12">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-x-4 gap-y-8">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
               {paginatedProducts.map(product => (
                 <ProductCard key={product.id} product={product} />
               ))}

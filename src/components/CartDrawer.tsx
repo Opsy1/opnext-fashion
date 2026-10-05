@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
-import { Minus, Plus, Trash2, ShoppingBag } from 'lucide-react';
+import { Minus, Plus, Trash2, ShoppingBag, Copy, Check, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
-import { ProductVariation, CartItem } from '../types';
+import { Product, ProductVariation, CartItem } from '../types';
 import { getVariantLabel } from '../lib/products';
 import { BankAccount, enabledBankAccounts, findBankAccount, normalizeBankAccounts } from '../lib/payment-accounts';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
-import { createShortImageLink, getImageViewerPath, getProductImageSources } from '../lib/utils';
-import { collection, addDoc, doc, getDoc } from 'firebase/firestore';
+import { getImageViewerPath, getProductImageSources } from '../lib/utils';
+import { collection, addDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   Sheet,
@@ -28,10 +28,9 @@ import {
 
 
 const NAIRA_SYMBOL = '\u20A6';
-const BULLET_SYMBOL = '\u2022';
 
 export const CartDrawer = () => {
-  const { items, isCartOpen, setIsCartOpen, updateQuantity, updateVariations, updateSelectedImage, removeFromCart, total, clearCart } = useCart();
+  const { items, isCartOpen, setIsCartOpen, updateQuantity, updateVariations, updateSelectedImage, removeFromCart, total, clearCart, refreshCartStock } = useCart();
   const { user } = useAuth();
   const [editingVariationsFor, setEditingVariationsFor] = useState<string | null>(null);
   const [tempVariations, setTempVariations] = useState<ProductVariation[]>([]);
@@ -39,6 +38,8 @@ export const CartDrawer = () => {
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
+  const [accountCopied, setAccountCopied] = useState(false);
+  const [checkoutOrderId, setCheckoutOrderId] = useState<string | null>(null);
   const paymentDetails = findBankAccount(bankAccounts, selectedAccountId) || { bankName: '', accountName: '', accountNumber: '' };
 
   const getMissingVariationNames = (item: CartItem, selectedVariations = item.selectedVariations || []) => {
@@ -90,6 +91,28 @@ export const CartDrawer = () => {
 
   const startCheckout = async () => {
     if (items.length === 0) return;
+    let latestProducts: Product[];
+    try {
+      latestProducts = await refreshCartStock();
+    } catch (error) {
+      console.error('Could not refresh inventory before checkout:', error);
+      toast.error('Could not refresh availability. Please try again before ordering.');
+      return;
+    }
+    const latestById = new Map(latestProducts.map((product) => [product.id, product]));
+    const staleItem = items.find((item) => {
+      const currentProduct = latestById.get(item.product.id);
+      const currentVariant = currentProduct?.variants?.find((variant) => variant.id === item.selectedVariant?.id);
+      return !currentProduct || currentProduct.status === 'inactive' || !currentVariant || currentVariant.stock < item.quantity;
+    });
+    if (staleItem) {
+      const currentProduct = latestById.get(staleItem.product.id);
+      const currentVariant = currentProduct?.variants?.find((variant) => variant.id === staleItem.selectedVariant?.id);
+      toast.error(currentVariant
+        ? `Only ${currentVariant.stock} of ${staleItem.product.name} (${getVariantLabel(currentVariant, currentProduct?.variationAttributes)}) are available now. Update your cart quantity.`
+        : `${staleItem.product.name} is no longer available in this variation. Remove it or choose another option.`);
+      return;
+    }
     if (itemsMissingVariations.length > 0) {
       const firstItem = itemsMissingVariations[0];
       const missingNames = getMissingVariationNames(firstItem);
@@ -110,27 +133,26 @@ export const CartDrawer = () => {
     try {
       const settings = await getDoc(doc(db, 'storeSettings', 'payment'));
       const accounts = settings.exists() ? enabledBankAccounts(normalizeBankAccounts(settings.data())) : [];
-      setBankAccounts(accounts);
-      setSelectedAccountId(accounts[0]?.id || '');
-      setIsCartOpen(false);
-      setPaymentDialogOpen(true);
-    } catch (error) {
-      console.error('Failed to load payment details:', error);
-      toast.error('Could not load payment instructions. Please try again.');
-    }
-  };
-
-  const submitOrder = async () => {
-    const whatsappWindow = window.open('about:blank', '_blank');
-    if (!whatsappWindow) {
-      toast.error('Allow pop-ups to continue to WhatsApp.');
-      return;
-    }
-    setSubmittingOrder(true);
-    try {
+      if (!user) {
+        toast.error('Please sign in before checkout.');
+        return;
+      }
+      if (accounts.length === 0) {
+        toast.error('The seller has not configured a bank account yet. Please contact them before ordering.');
+        return;
+      }
+      const profileSnapshot = await getDoc(doc(db, 'users', user.uid));
+      const profile = profileSnapshot.exists() ? profileSnapshot.data() : {};
+      const customerName = profile.fullName || user.displayName || '';
+      const customerBusinessName = profile.businessName || '';
+      const customerPhoneNumber = profile.phoneNumber || user.phoneNumber || '';
+      const selectedAccount = accounts[0];
       const order = await addDoc(collection(db, 'orders'), {
-        userId: user?.uid || 'guest',
-        email: user?.email || '',
+        userId: user.uid,
+        email: user.email || '',
+        customerName,
+        businessName: customerBusinessName,
+        phoneNumber: customerPhoneNumber,
         items: items.map((item) => ({
           productId: item.product.id || 'unknown',
           name: item.product.name || 'Unknown Product',
@@ -140,35 +162,99 @@ export const CartDrawer = () => {
           variantId: item.selectedVariant?.id || null,
           variantAttributes: item.selectedVariant?.attributes || {},
           variantLabel: item.selectedVariant ? getVariantLabel(item.selectedVariant, item.product.variationAttributes) : null,
+          variations: item.selectedVariations || [],
         })),
+        itemSubtotal: total,
+        shippingFee: null,
         total,
+        shippingStatus: 'awaiting_quote',
         paymentMethod: 'bank_transfer',
-        paymentAccountId: selectedAccountId || null,
-        paymentAccountName: selectedAccountId ? `${paymentDetails.bankName} · ${paymentDetails.accountNumber}` : null,
-        paymentStatus: 'awaiting_confirmation',
+        paymentAccountId: selectedAccount.id,
+        paymentAccountName: `${selectedAccount.bankName} · ${selectedAccount.accountNumber}`,
+        paymentBankName: selectedAccount.bankName,
+        paymentAccountNumber: selectedAccount.accountNumber,
+        paymentAccountHolder: selectedAccount.accountName,
+        paymentStatus: 'awaiting_payment',
         createdAt: new Date(),
         status: 'pending',
       });
+      setCheckoutOrderId(order.id);
+      setBankAccounts(accounts);
+      setSelectedAccountId(accounts[0]?.id || '');
+      setAccountCopied(false);
+      setIsCartOpen(false);
+      setPaymentDialogOpen(true);
+    } catch (error) {
+      console.error('Failed to load payment details:', error);
+      toast.error('Could not load payment instructions. Please try again.');
+    }
+  };
 
-      let cartText = `*New Order Request*\n\nOrder reference: ${order.id}\nPayment: Bank transfer (awaiting confirmation)\n\n`;
-      items.forEach((item) => {
-        const itemPrice = getItemPrice(item);
-        const variantText = item.selectedVariant ? ` - ${getVariantLabel(item.selectedVariant, item.product.variationAttributes)}` : '';
-        cartText += `${BULLET_SYMBOL} ${item.product.name}${variantText} (x${item.quantity}) - ${NAIRA_SYMBOL}${(itemPrice * item.quantity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}\n`;
-        if (item.selectedVariations?.length) {
-          const variationText = item.selectedVariations.map((variation) => `${variation.name}: ${variation.value}`).join(', ');
-          cartText += `  Variations: ${variationText}\n`;
-        }
-        const selectedImage = item.selectedImage || item.product.imageUrl;
-        if (selectedImage) cartText += `  Image: ${createShortImageLink(item.product, selectedImage)}\n`;
+  const copyAccountNumber = async () => {
+    if (!paymentDetails.accountNumber) return;
+    try {
+      await navigator.clipboard.writeText(paymentDetails.accountNumber);
+      setAccountCopied(true);
+      toast.success('Account number copied.');
+      window.setTimeout(() => setAccountCopied(false), 2000);
+    } catch (error) {
+      console.error('Could not copy account number:', error);
+      toast.error('Could not copy the account number. Please copy it manually.');
+    }
+  };
+
+  const selectPaymentAccount = (accountId: string) => {
+    setSelectedAccountId(accountId);
+    const account = bankAccounts.find((entry) => entry.id === accountId);
+    if (!account || !checkoutOrderId) return;
+    void updateDoc(doc(db, 'orders', checkoutOrderId), {
+      paymentAccountId: account.id,
+      paymentAccountName: `${account.bankName} · ${account.accountNumber}`,
+      paymentBankName: account.bankName,
+      paymentAccountNumber: account.accountNumber,
+      paymentAccountHolder: account.accountName,
+    }).catch((error) => {
+      console.error('Could not save selected payment account:', error);
+      toast.error('Could not save the selected account. Please try again.');
+    });
+  };
+
+  const requestShippingQuote = () => {
+    if (!checkoutOrderId) return;
+    const message = `Hello, please confirm the delivery fee and delivery options for order ${checkoutOrderId}. The items subtotal is ${NAIRA_SYMBOL}${total.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. I will share my delivery area here.`;
+    window.open(`https://wa.me/2348157332883?text=${encodeURIComponent(message)}`, '_blank');
+  };
+
+  const submitOrder = async () => {
+    if (!checkoutOrderId) {
+      toast.error('Your order has not been saved yet. Please return to the cart and try again.');
+      return;
+    }
+    const whatsappWindow = window.open('about:blank', '_blank');
+    if (!whatsappWindow) {
+      toast.error('Allow pop-ups to continue to WhatsApp.');
+      return;
+    }
+    setSubmittingOrder(true);
+    try {
+      await updateDoc(doc(db, 'orders', checkoutOrderId), {
+        paymentAccountId: selectedAccountId || null,
+        paymentAccountName: selectedAccountId ? `${paymentDetails.bankName} · ${paymentDetails.accountNumber}` : null,
+        paymentBankName: paymentDetails.bankName || '',
+        paymentAccountNumber: paymentDetails.accountNumber || '',
+        paymentAccountHolder: paymentDetails.accountName || '',
+        paymentStatus: 'awaiting_confirmation',
+        paymentReportedAt: new Date(),
       });
 
-      cartText += `\n*Subtotal:* ${NAIRA_SYMBOL}${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      cartText += `\n\n*Transfer details*\nBank: ${paymentDetails.bankName || 'Please provide'}\nAccount name: ${paymentDetails.accountName || 'Please provide'}\nAccount number: ${paymentDetails.accountNumber || 'Please provide'}`;
-      if (bankAccounts.length > 1) cartText += `\n\nPaid into: ${paymentDetails.bankName} (${paymentDetails.accountNumber})`;
-      const sellerPhoneNumber = '+2348157332883';
+      const savedOrder = await getDoc(doc(db, 'orders', checkoutOrderId));
+      const orderData = savedOrder.data();
+      const orderLink = `${window.location.origin}/orders/${encodeURIComponent(checkoutOrderId)}`;
+      const cartText = `*New order request*\n\nOrder reference: ${checkoutOrderId}\nBusiness: ${orderData?.businessName || '—'}\nCustomer: ${orderData?.customerName || user?.displayName || 'Customer'}\nAccount paid into: ${paymentDetails.bankName || '—'} · ${paymentDetails.accountNumber || '—'}\nOrder details: ${orderLink}`;
+      const sellerPhoneNumber = '2348157332883';
       whatsappWindow.location.href = `https://wa.me/${sellerPhoneNumber}?text=${encodeURIComponent(cartText)}`;
       setPaymentDialogOpen(false);
+      setCheckoutOrderId(null);
       clearCart();
     } catch (error) {
       whatsappWindow.close();
@@ -329,6 +415,11 @@ export const CartDrawer = () => {
                             <Trash2 className="h-3 w-3" />
                           </Button>
                         </div>
+                        {item.selectedVariant && item.quantity > item.selectedVariant.stock && (
+                          <p role="alert" className="mt-2 rounded-md bg-amber-50 px-2.5 py-2 text-xs font-medium text-amber-800">
+                            Only {item.selectedVariant.stock} available now. Reduce the quantity to continue.
+                          </p>
+                        )}
                         {getProductImageSources(item.product).length > 1 && (
                           <div className="mt-4 border-t border-gray-100 pt-3">
                             <p className="text-xs text-gray-500 mb-2 font-medium">Select Color/Pattern</p>
@@ -373,7 +464,7 @@ export const CartDrawer = () => {
                   <span>Calculated with seller</span>
                 </div>
                 <div className="flex justify-between text-xl font-bold text-gray-900 pt-3 border-t border-gray-100 mt-3 border-dashed">
-                  <span>Total Option</span>
+                  <span>Items total</span>
                   <span>{NAIRA_SYMBOL}{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               </div>
@@ -392,7 +483,7 @@ export const CartDrawer = () => {
                 }`}
                 onClick={startCheckout}
               >
-                {hasCheckoutIssues ? 'Review Cart Options' : 'Continue to Bank Transfer'}
+                {hasCheckoutIssues ? 'Review Cart Options' : 'Proceed to payment'}
               </Button>
             </div>
           )}
@@ -400,28 +491,30 @@ export const CartDrawer = () => {
       </Sheet>
 
       <Dialog open={paymentDialogOpen} onOpenChange={setPaymentDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Bank transfer</DialogTitle>
-            <DialogDescription>Choose the account you will transfer to, then send your order request to the seller on WhatsApp. The order stays pending until payment and availability are confirmed.</DialogDescription>
+        <DialogContent className="grid-cols-1 min-w-0 w-[calc(100vw-2rem)] max-w-2xl sm:max-w-2xl max-h-[90vh] overflow-y-auto p-6 sm:p-8">
+          <DialogHeader className="min-w-0 pr-8">
+            <DialogTitle>Proceed to payment</DialogTitle>
+            <DialogDescription className="break-words">Your order is saved to Order History. Shipping is quoted separately; confirm the delivery fee with the seller before transferring if you need the full delivered cost. After payment, return here and tap “I’ve paid” to notify the seller.</DialogDescription>
           </DialogHeader>
           {bankAccounts.length > 1 && <div className="space-y-1">
             <Label htmlFor="checkoutBankAccount">Pay into</Label>
-            <select id="checkoutBankAccount" value={selectedAccountId} onChange={(event) => setSelectedAccountId(event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">
+            <select id="checkoutBankAccount" value={selectedAccountId} onChange={(event) => selectPaymentAccount(event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">
               {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.bankName} · {account.accountNumber}{account.accountName ? ` (${account.accountName})` : ''}</option>)}
             </select>
           </div>}
-          <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm">
-            <div className="flex justify-between gap-4"><span className="text-gray-500">Bank</span><span className="text-right font-medium">{paymentDetails.bankName || 'Not configured'}</span></div>
-            <div className="flex justify-between gap-4"><span className="text-gray-500">Account name</span><span className="text-right font-medium">{paymentDetails.accountName || 'Not configured'}</span></div>
-            <div className="flex justify-between gap-4"><span className="text-gray-500">Account number</span><span className="text-right font-medium">{paymentDetails.accountNumber || 'Not configured'}</span></div>
-            <div className="flex justify-between gap-4 border-t border-gray-200 pt-3 font-semibold"><span>Total</span><span>{NAIRA_SYMBOL}{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+          <div className="w-full min-w-0 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-4"><span className="text-gray-500">Bank</span><span className="min-w-0 break-words text-right font-medium">{paymentDetails.bankName || 'Not configured'}</span></div>
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-4"><span className="text-gray-500">Account name</span><span className="min-w-0 break-words text-right font-medium">{paymentDetails.accountName || 'Not configured'}</span></div>
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3"><span className="text-gray-500">Account number</span><div className="flex min-w-0 items-center justify-end gap-2"><span className="min-w-0 break-all text-right font-semibold tracking-wide">{paymentDetails.accountNumber || 'Not configured'}</span>{paymentDetails.accountNumber && <Button type="button" variant="outline" size="sm" onClick={() => void copyAccountNumber()} aria-label="Copy account number" className="h-8 shrink-0 gap-1.5 px-2"><>{accountCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{accountCopied ? 'Copied' : 'Copy'}</></Button>}</div></div>
+            <div className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 border-t border-gray-200 pt-3 font-semibold"><span>Items subtotal</span><span className="ml-auto text-right">{NAIRA_SYMBOL}{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+            <p className="break-words text-xs text-gray-500">Shipping is confirmed with the seller and is not included in this amount.</p>
           </div>
           {bankAccounts.length === 0 && <p className="text-sm text-amber-700">The seller has not finished setting up bank details. Contact them in WhatsApp before transferring.</p>}
           {bankAccounts.length > 1 && <p className="text-xs text-gray-500">Payments received in any account are confirmed against this order, so double-check the account number before transferring.</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={submittingOrder} onClick={() => { setPaymentDialogOpen(false); setIsCartOpen(true); }}>Back to cart</Button>
-            <Button type="button" disabled={submittingOrder || bankAccounts.length === 0} onClick={() => void submitOrder()} className="bg-green-700 text-white hover:bg-green-800">{submittingOrder ? 'Saving order...' : 'Send order to WhatsApp'}</Button>
+          <DialogFooter className="grid min-w-0 grid-cols-2 sm:grid-cols-2">
+            <Button type="button" variant="outline" disabled={submittingOrder} onClick={() => { setPaymentDialogOpen(false); setIsCartOpen(true); }} className="w-full min-w-0 px-2 text-xs sm:text-sm">Back to cart</Button>
+            <Button type="button" variant="outline" disabled={submittingOrder} onClick={requestShippingQuote} className="w-full min-w-0 px-2 text-xs sm:text-sm"><MessageCircle className="mr-1.5 h-4 w-4 shrink-0" />Ask about delivery</Button>
+            <Button type="button" disabled={submittingOrder || bankAccounts.length === 0} onClick={() => void submitOrder()} className="col-span-2 w-full min-w-0 bg-green-700 px-2 text-xs text-white hover:bg-green-800 sm:text-sm">{submittingOrder ? 'Preparing order...' : 'I’ve paid · notify seller'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

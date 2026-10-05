@@ -1,17 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { Minus, PackageCheck, Plus, RotateCcw, Search, Trash2, Truck, Pencil, Store, Landmark, Banknote } from 'lucide-react';
+import { Minus, PackageCheck, Plus, RotateCcw, Search, Trash2, Truck, Pencil, Store, Landmark, Banknote, Eye, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { db, functions } from '../lib/firebase';
 import { Product } from '../types';
-import { createManualSale, PaymentMethod, reverseSale, SaleLineInput } from '../lib/sales';
+import { createManualSale, PaymentMethod, returnSaleItems, SaleLineInput } from '../lib/sales';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
-import { PurchaseLine, receivePurchase } from '../lib/purchases';
-import { latestUnitCostByProduct } from '../lib/costing';
+import { PurchaseLine, receivePurchase, revisePurchase, reversePurchase } from '../lib/purchases';
+import { historicalSaleCost, latestUnitCostByProduct } from '../lib/costing';
 import { getVariantLabel } from '../lib/products';
 import {
   BankAccount,
@@ -39,6 +39,7 @@ export interface Vendor {
 interface AdminOperationsProps {
   products: Product[];
   operatorId: string;
+  operatorName: string;
   isManager: boolean;
   canSell?: boolean;
   activeTab: 'overview' | 'orders' | 'inventory' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
@@ -49,10 +50,26 @@ interface AdminOperationsProps {
 const money = (value: number) => `₦${Number(value || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dateValue = (value: any) => value?.toDate ? value.toDate() : new Date(value || 0);
 const emptyVendorForm = { name: '', contactName: '', phone: '', email: '', address: '', notes: '' };
+type SalesDatePreset = 'today' | 'this_month' | 'last_month' | 'this_year' | 'custom';
+const dateInputValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const dateRangeFor = (preset: SalesDatePreset, from: string, to: string) => {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  if (preset === 'today') return { from: startOfToday, to: endOfToday };
+  if (preset === 'this_month') return { from: new Date(now.getFullYear(), now.getMonth(), 1), to: endOfToday };
+  if (preset === 'last_month') return { from: new Date(now.getFullYear(), now.getMonth() - 1, 1), to: new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999) };
+  if (preset === 'this_year') return { from: new Date(now.getFullYear(), 0, 1), to: endOfToday };
+  return {
+    from: from ? new Date(`${from}T00:00:00`) : null,
+    to: to ? new Date(`${to}T23:59:59.999`) : null,
+  };
+};
 
-export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, operatorId, isManager, canSell = false, activeTab, onInventoryChanged, onPurchaseCostsChange }) => {
+export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, operatorId, operatorName, isManager, canSell = false, activeTab, onInventoryChanged, onPurchaseCostsChange }) => {
   const [orders, setOrders] = useState<any[]>([]);
   const [sales, setSales] = useState<any[]>([]);
+  const [returnRows, setReturnRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [paymentDetails, setPaymentDetails] = useState<StorePaymentSettings>(emptyPaymentSettings);
@@ -63,7 +80,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const [posSearch, setPosSearch] = useState('');
   const [posProduct, setPosProduct] = useState<Product | null>(null);
   const [posVariantId, setPosVariantId] = useState('');
-  const [posQuantity, setPosQuantity] = useState(1);
+  const [posQuantity, setPosQuantity] = useState('1');
   const [staffEmail, setStaffEmail] = useState('');
   const [staffRole, setStaffRole] = useState<'attendant' | 'manager' | 'customer'>('attendant');
   const [staffCanSell, setStaffCanSell] = useState(false);
@@ -73,40 +90,90 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const [vendorForm, setVendorForm] = useState(emptyVendorForm);
   const [purchaseRows, setPurchaseRows] = useState<any[]>([]);
   const [purchaseProductId, setPurchaseProductId] = useState('');
-  const [purchaseVariantId, setPurchaseVariantId] = useState('');
-  const [purchaseQuantity, setPurchaseQuantity] = useState(1);
-  const [purchaseUnitCost, setPurchaseUnitCost] = useState(0);
+  const [purchaseProductSearch, setPurchaseProductSearch] = useState('');
+  const [purchasePickerOpen, setPurchasePickerOpen] = useState(false);
+  const [purchaseQuantities, setPurchaseQuantities] = useState<Record<string, string>>({});
+  const [purchaseUnitCost, setPurchaseUnitCost] = useState('');
   const [purchaseLines, setPurchaseLines] = useState<PurchaseLine[]>([]);
   const [purchaseVendorId, setPurchaseVendorId] = useState('');
   const [purchaseReference, setPurchaseReference] = useState('');
   const [purchaseNotes, setPurchaseNotes] = useState('');
+  const [editingPurchase, setEditingPurchase] = useState<any | null>(null);
+  const [purchaseEditDraft, setPurchaseEditDraft] = useState<{ vendorId: string; reference: string; notes: string; items: PurchaseLine[] } | null>(null);
+  const [recordDialog, setRecordDialog] = useState<{ kind: 'order' | 'sale' | 'purchase'; record: any } | null>(null);
+  const [editingPendingOrder, setEditingPendingOrder] = useState<any | null>(null);
+  const [orderEditQuantities, setOrderEditQuantities] = useState<number[]>([]);
+  const [datePreset, setDatePreset] = useState<SalesDatePreset>('today');
+  const [customDateFrom, setCustomDateFrom] = useState(() => dateInputValue(new Date()));
+  const [customDateTo, setCustomDateTo] = useState(() => dateInputValue(new Date()));
+  const [staffRows, setStaffRows] = useState<any[]>([]);
+  const [returnSaleRecord, setReturnSaleRecord] = useState<any | null>(null);
+  const [returnQuantities, setReturnQuantities] = useState<string[]>([]);
+  const [returnReason, setReturnReason] = useState('');
+  const [priceAdjustmentMode, setPriceAdjustmentMode] = useState<'none' | 'discount' | 'surcharge'>('none');
+  const [priceAdjustmentType, setPriceAdjustmentType] = useState<'amount' | 'percent'>('amount');
+  const [priceAdjustmentValue, setPriceAdjustmentValue] = useState('');
+  const [priceAdjustmentReason, setPriceAdjustmentReason] = useState('');
+  const [bankAccountDrafts, setBankAccountDrafts] = useState<BankAccount[]>([]);
 
   const bankAccounts = useMemo(() => normalizeBankAccounts(paymentDetails), [paymentDetails]);
   const manualTotal = manualLines.reduce((sum, line) => sum + line.price * line.quantity, 0);
+  const adjustmentValue = Math.max(0, Number(priceAdjustmentValue) || 0);
+  const adjustmentMagnitude = priceAdjustmentType === 'percent'
+    ? manualTotal * Math.max(0, Math.min(100, adjustmentValue)) / 100
+    : adjustmentValue;
+  const priceAdjustment = priceAdjustmentMode === 'discount' ? -Math.min(manualTotal, adjustmentMagnitude)
+    : priceAdjustmentMode === 'surcharge' ? adjustmentMagnitude : 0;
+  const manualNetTotal = Math.max(0, manualTotal + priceAdjustment);
   const purchaseProduct = products.find((product) => product.id === purchaseProductId);
-  const purchaseVariant = purchaseProduct?.variants?.find((variant) => variant.id === purchaseVariantId);
+  const matchingPurchaseProducts = products
+    .filter((product) => `${product.name} ${product.category || ''}`.toLocaleLowerCase().includes(purchaseProductSearch.trim().toLocaleLowerCase()))
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .slice(0, 10);
   const purchaseTotalCost = purchaseLines.reduce((sum, line) => sum + line.unitCost * line.quantity, 0);
+  const orderEditTotal = editingPendingOrder
+    ? (editingPendingOrder.items || []).reduce((sum: number, item: any, index: number) => sum + Number(item.price || 0) * (orderEditQuantities[index] || 0), 0)
+    : 0;
+  const editOrderWasPaid = !!editingPendingOrder && ['confirmed', 'refund_due', 'partially_refunded'].includes(editingPendingOrder.paymentStatus);
+  const orderEditRefundPreview = editOrderWasPaid
+    ? Math.max(0, Number(editingPendingOrder.originalTotal ?? editingPendingOrder.total) - orderEditTotal - Number(editingPendingOrder.refundPaid || 0))
+    : 0;
   const recentPurchases = [...purchaseRows].sort((a, b) => dateValue(b.receivedAt).getTime() - dateValue(a.receivedAt).getTime());
   const pendingOrders = orders
     .filter((order) => order.status === 'pending')
     .sort((a, b) => dateValue(b.createdAt).getTime() - dateValue(a.createdAt).getTime());
   const recentSales = useMemo(
-    () => [...sales].sort((a, b) => dateValue(b.createdAt).getTime() - dateValue(a.createdAt).getTime()),
-    [sales],
+    () => sales.map((sale) => {
+      const costTotal = historicalSaleCost(sale, purchaseRows);
+      return { ...sale, costTotal, margin: costTotal == null ? sale.margin : Number(sale.total || 0) - costTotal };
+    }).sort((a, b) => dateValue(b.createdAt).getTime() - dateValue(a.createdAt).getTime()),
+    [sales, purchaseRows],
   );
-  const completedSales = sales.filter((sale) => sale.status === 'completed');
-  const today = new Date();
-  const todaySales = completedSales.filter((sale) => {
+  const selectedDateRange = useMemo(() => dateRangeFor(datePreset, customDateFrom, customDateTo), [datePreset, customDateFrom, customDateTo]);
+  const matchesSelectedDateRange = (value: any) => {
+    const date = dateValue(value);
+    return (!selectedDateRange.from || date >= selectedDateRange.from) && (!selectedDateRange.to || date <= selectedDateRange.to);
+  };
+  const staffNameFor = (id?: string, name?: string) => name
+    || staffRows.find((staff) => staff.id === id)?.displayName
+    || staffRows.find((staff) => staff.id === id)?.email
+    || (id ? 'Staff account' : 'Not recorded');
+  const filteredReturns = returnRows.filter((entry) => matchesSelectedDateRange(entry.createdAt))
+    .sort((left, right) => dateValue(right.createdAt).getTime() - dateValue(left.createdAt).getTime());
+  const filteredSales = useMemo(() => recentSales.filter((sale) => {
     const date = dateValue(sale.createdAt);
-    return date.getFullYear() === today.getFullYear() && date.getMonth() === today.getMonth() && date.getDate() === today.getDate();
-  });
-  const todayRevenue = todaySales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
-  const lifetimeRevenue = completedSales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
-  const lifetimeCost = completedSales.reduce((sum, sale) => sum + Number(sale.costTotal || 0), 0);
-  const lifetimeMargin = completedSales.reduce((sum, sale) => sum + Number(sale.margin ?? (Number(sale.total || 0) - Number(sale.costTotal || 0))), 0);
+    return (!selectedDateRange.from || date >= selectedDateRange.from) && (!selectedDateRange.to || date <= selectedDateRange.to);
+  }), [recentSales, selectedDateRange]);
+  const completedSales = recentSales.filter((sale) => ['completed', 'partially_returned'].includes(sale.status));
+  const dashboardSales = completedSales.filter((sale) => matchesSelectedDateRange(sale.createdAt));
+  const dashboardRevenue = dashboardSales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
+  const dashboardCost = dashboardSales.reduce((sum, sale) => sum + Number(sale.costTotal || 0), 0);
+  const dashboardGrossProfit = dashboardSales.reduce((sum, sale) => sum + Number(sale.margin ?? (Number(sale.total || 0) - Number(sale.costTotal || 0))), 0);
+  const dashboardDiscounts = dashboardSales.reduce((sum, sale) => sum + Number(sale.discountTotal || 0), 0);
+  const dashboardSurcharges = dashboardSales.reduce((sum, sale) => sum + Number(sale.surchargeTotal || 0), 0);
   const tenderBreakdown = useMemo(() => {
     const breakdown = new Map<string, { total: number; count: number }>();
-    for (const sale of completedSales) {
+    for (const sale of dashboardSales) {
       const key = describeTender(sale.paymentMethod, findBankAccount(bankAccounts, sale.paymentAccountId));
       const entry = breakdown.get(key) || { total: 0, count: 0 };
       entry.total += Number(sale.total || 0);
@@ -114,12 +181,41 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       breakdown.set(key, entry);
     }
     return [...breakdown.entries()].sort((left, right) => right[1].total - left[1].total);
-  }, [completedSales, bankAccounts]);
+  }, [dashboardSales, bankAccounts]);
+  const inventoryValuation = useMemo(() => {
+    const newestFirst = [...purchaseRows].sort((left, right) => dateValue(right.receivedAt).getTime() - dateValue(left.receivedAt).getTime());
+    const skuCosts = new Map<string, number>();
+    for (const purchase of newestFirst) {
+      for (const line of purchase.items || []) {
+        const key = line.variantId ? `${line.productId}:${line.variantId}` : '';
+        const cost = Number(line.unitCost);
+        if (key && !skuCosts.has(key) && Number.isFinite(cost) && cost >= 0) skuCosts.set(key, cost);
+      }
+    }
+    const productCosts = latestUnitCostByProduct(purchaseRows);
+    let costValue = 0;
+    let retailValue = 0;
+    let unitsWithoutCost = 0;
+    for (const product of products) {
+      const variants = product.variants || [];
+      const lines = variants.length ? variants : [{ id: '', stock: product.stock, costPrice: product.costPrice, priceModifier: 0 }];
+      for (const line of lines) {
+        const quantity = Math.max(0, Number(line.stock) || 0);
+        if (!quantity) continue;
+        const unitPrice = Math.max(0, Number(product.price) + Number(line.priceModifier || 0));
+        retailValue += quantity * unitPrice;
+        const recordedCost = line.costPrice ?? skuCosts.get(`${product.id}:${line.id}`) ?? product.costPrice ?? productCosts[product.id];
+        if (recordedCost == null || !Number.isFinite(Number(recordedCost))) unitsWithoutCost += quantity;
+        else costValue += quantity * Number(recordedCost);
+      }
+    }
+    return { costValue, retailValue, unitsWithoutCost };
+  }, [products, purchaseRows]);
   const vendorStats = useMemo(() => {
     const stats = new Map<string, { totalCost: number; receipts: number; units: number; lastReceivedAt: any }>();
     const byName = new Map<string, string>();
     for (const vendor of vendors) byName.set(String(vendor.name || '').trim().toLowerCase(), vendor.id);
-    for (const purchase of purchaseRows) {
+    for (const purchase of purchaseRows.filter((entry) => entry.status !== 'reversed')) {
       const vendorId = purchase.vendorId || byName.get(String(purchase.vendorName || purchase.supplier || '').trim().toLowerCase());
       if (!vendorId) continue;
       const entry = stats.get(vendorId) || { totalCost: 0, receipts: 0, units: 0, lastReceivedAt: null };
@@ -141,21 +237,31 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       // Attendants need the bank list to run the POS, and store settings are
       // readable by any signed-in account.
       const settingsSnapshot = await getDoc(doc(db, 'storeSettings', 'payment'));
-      if (settingsSnapshot.exists()) setPaymentDetails({ ...emptyPaymentSettings, ...settingsSnapshot.data() } as StorePaymentSettings);
+      const loadedPaymentDetails = settingsSnapshot.exists()
+        ? { ...emptyPaymentSettings, ...settingsSnapshot.data() } as StorePaymentSettings
+        : emptyPaymentSettings;
+      setPaymentDetails(loadedPaymentDetails);
+      setBankAccountDrafts(normalizeBankAccounts(loadedPaymentDetails));
 
       if (isManager) {
-        const [salesSnapshot, purchasesSnapshot, vendorsSnapshot] = await Promise.all([
+        const [salesSnapshot, purchasesSnapshot, vendorsSnapshot, returnsSnapshot] = await Promise.all([
           getDocs(collection(db, 'sales')),
           getDocs(collection(db, 'purchases')),
           getDocs(collection(db, 'vendors')),
+          getDocs(collection(db, 'saleReturns')),
         ]);
         setSales(salesSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
         setPurchaseRows(purchasesSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
         setVendors(vendorsSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() } as Vendor)));
+        setReturnRows(returnsSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+        const staffSnapshot = await getDocs(collection(db, 'staff'));
+        setStaffRows(staffSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
       } else {
         setSales([]);
         setPurchaseRows([]);
         setVendors([]);
+        setReturnRows([]);
+        setStaffRows([]);
       }
     } catch (error) {
       console.error('Failed to load sales operations:', error);
@@ -187,21 +293,30 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   }, [bankAccounts, paymentMethod, paymentAccountId]);
 
   const saveBankAccounts = async (nextAccounts: BankAccount[]) => {
-    const primary = nextAccounts[0];
+    if (nextAccounts.some((account) => !(account.bankName.trim() && account.accountName.trim() && account.accountNumber.trim()))) {
+      toast.error('Complete the bank name, account name, and account number for each account before saving.');
+      return;
+    }
+    const configuredAccounts = nextAccounts;
+    const primary = configuredAccounts[0];
     const nextDetails = {
       ...paymentDetails,
-      bankAccounts: nextAccounts,
+      bankAccounts: configuredAccounts,
       bankName: primary?.bankName || '',
       accountName: primary?.accountName || '',
       accountNumber: primary?.accountNumber || '',
     };
-    setPaymentDetails(nextDetails);
+    setBusy(true);
     try {
       await setDoc(doc(db, 'storeSettings', 'payment'), nextDetails, { merge: true });
+      setPaymentDetails(nextDetails);
+      setBankAccountDrafts(configuredAccounts);
       toast.success('Payment accounts saved.');
     } catch (error) {
       console.error('Failed to save bank accounts:', error);
       toast.error(error instanceof Error ? error.message : 'Could not save bank accounts.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -218,14 +333,44 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
 
   const assignStaffRole = async (event: React.FormEvent) => {
     event.preventDefault();
+    setBusy(true);
     try {
       const assignRole = httpsCallable(functions, 'setStaffRole');
       await assignRole({ email: staffEmail, role: staffRole, canSell: staffRole !== 'customer' && staffCanSell });
+      await refresh();
       setStaffEmail('');
       toast.success(`Role updated for ${staffEmail}. They may need to sign in again.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not update this account role.');
+    } finally {
+      setBusy(false);
     }
+  };
+
+  const revokeStaff = async (staff: any) => {
+    if (!staff.email || !window.confirm(`Revoke staff access for ${staff.email}?`)) return;
+    setBusy(true);
+    try {
+      await httpsCallable(functions, 'setStaffRole')({ email: staff.email, role: 'customer', canSell: false });
+      await refresh();
+      toast.success(`Staff access revoked for ${staff.email}.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not revoke staff access.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportSales = () => {
+    const columns = ['saleId', 'date', 'customer', 'source', 'recordedBy', 'lastReturnedBy', 'payment', 'bank', 'subtotal', 'discount', 'surcharge', 'adjustmentReason', 'netTotal', 'cost', 'grossProfit', 'status'];
+    const rows = filteredSales.map((sale) => [sale.id, dateValue(sale.createdAt).toISOString(), sale.customerName || '', sale.source || '', staffNameFor(sale.completedBy, sale.completedByName), staffNameFor(sale.lastReturnedBy, sale.lastReturnedByName), sale.paymentMethod || '', sale.paymentAccountName || '', sale.subtotal ?? sale.total ?? 0, sale.discountTotal ?? 0, sale.surchargeTotal ?? 0, sale.adjustmentReason || '', sale.total || 0, sale.costTotal ?? '', sale.margin ?? '', sale.status || '']);
+    const csv = [columns, ...rows].map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `sales-history-${new Date().toISOString().slice(0, 10)}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
   };
 
   const openVendorDialog = (vendor: Vendor | null) => {
@@ -281,7 +426,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     }
   };
 
-  const addPurchaseLine = () => {
+  const addPurchaseLines = () => {
     if (!purchaseProduct) {
       toast.error('Choose a product first.');
       return;
@@ -290,28 +435,29 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       toast.error('Configure variation lines before receiving stock for this item.');
       return;
     }
-    if (!purchaseVariant) {
-      toast.error('Choose the exact variation line being received.');
+    const receivedVariants = purchaseProduct.variants.filter((variant) => Math.floor(Number(purchaseQuantities[variant.id]) || 0) > 0);
+    if (receivedVariants.length === 0) {
+      toast.error('Enter a quantity for at least one variation.');
       return;
     }
-    if (purchaseQuantity < 1 || !Number.isFinite(purchaseUnitCost) || purchaseUnitCost < 0) {
+    const unitCost = Number(purchaseUnitCost);
+    if (purchaseUnitCost.trim() === '' || !Number.isFinite(unitCost) || unitCost < 0) {
       toast.error('Enter a valid quantity and unit cost.');
       return;
     }
 
-    setPurchaseLines((current) => [...current, {
+    setPurchaseLines((current) => [...current, ...receivedVariants.map((variant) => ({
       productId: purchaseProduct.id,
       productName: purchaseProduct.name,
-      variantId: purchaseVariant?.id || null,
-      variantLabel: purchaseVariant ? getVariantLabel(purchaseVariant, purchaseProduct.variationAttributes) : null,
-      variantAttributes: purchaseVariant?.attributes || {},
-      quantity: Math.floor(purchaseQuantity),
-      unitCost: purchaseUnitCost,
-    }]);
+      variantId: variant.id,
+      variantLabel: getVariantLabel(variant, purchaseProduct.variationAttributes),
+      variantAttributes: variant.attributes || {},
+      quantity: Math.floor(Number(purchaseQuantities[variant.id]) || 0),
+      unitCost,
+    }))]);
     setPurchaseProductId('');
-    setPurchaseVariantId('');
-    setPurchaseQuantity(1);
-    setPurchaseUnitCost(0);
+    setPurchaseQuantities({});
+    setPurchaseUnitCost('');
   };
 
   const submitPurchase = async (event: React.FormEvent) => {
@@ -327,7 +473,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     }
     setBusy(true);
     try {
-      const purchaseId = await receivePurchase(purchaseLines, vendor.id, vendor.name, purchaseReference, purchaseNotes, operatorId);
+      const purchaseId = await receivePurchase(purchaseLines, vendor.id, vendor.name, purchaseReference, purchaseNotes, operatorId, operatorName);
       setPurchaseLines([]);
       setPurchaseVendorId('');
       setPurchaseReference('');
@@ -342,10 +488,54 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     }
   };
 
+  const openPurchaseEditor = (purchase: any) => {
+    setEditingPurchase(purchase);
+    setPurchaseEditDraft({
+      vendorId: purchase.vendorId || vendors.find((vendor) => vendor.name === (purchase.vendorName || purchase.supplier))?.id || '',
+      reference: purchase.reference || '',
+      notes: purchase.notes || '',
+      items: (purchase.items || []).map((item: PurchaseLine) => ({ ...item })),
+    });
+  };
+
+  const savePurchaseEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingPurchase || !purchaseEditDraft) return;
+    const vendor = vendors.find((entry) => entry.id === purchaseEditDraft.vendorId);
+    if (!vendor) { toast.error('Choose a vendor for this receipt.'); return; }
+    setBusy(true);
+    try {
+      await revisePurchase(editingPurchase.id, purchaseEditDraft.items, vendor.id, vendor.name, purchaseEditDraft.reference, purchaseEditDraft.notes, operatorId, operatorName);
+      setEditingPurchase(null);
+      setPurchaseEditDraft(null);
+      setRecordDialog(null);
+      await refresh();
+      await onInventoryChanged();
+      toast.success('Purchase receipt corrected and inventory updated.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not update this receipt.');
+    } finally { setBusy(false); }
+  };
+
+  const handleReversePurchase = async (purchase: any) => {
+    if (purchase.status === 'reversed') return;
+    if (!window.confirm(`Reverse purchase #${purchase.id.slice(-8).toUpperCase()}? This removes its received quantities from stock and keeps the receipt in history as reversed.`)) return;
+    setBusy(true);
+    try {
+      await reversePurchase(purchase.id, operatorId, operatorName);
+      setRecordDialog(null);
+      await refresh();
+      await onInventoryChanged();
+      toast.success('Purchase reversed and inventory updated.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not reverse this purchase.');
+    } finally { setBusy(false); }
+  };
+
   const addManualLine = () => {
     const product = posProduct;
     const variant = product?.variants?.find((entry) => entry.id === posVariantId);
-    const lineQuantity = posQuantity;
+    const lineQuantity = Math.floor(Number(posQuantity) || 0);
     if (!product) {
       toast.error('Choose a product first.');
       return;
@@ -377,7 +567,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     }]);
     setPosProduct(null);
     setPosVariantId('');
-    setPosQuantity(1);
+    setPosQuantity('1');
   };
 
   const changeCartQuantity = (lineIndex: number, amount: number) => {
@@ -411,9 +601,16 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     }
     setBusy(true);
     try {
-      await createManualSale(manualLines, paymentMethod, paymentMethod === 'cash' ? null : paymentAccountId, customerName);
+      await createManualSale(manualLines, paymentMethod, paymentMethod === 'cash' ? null : paymentAccountId, customerName, {
+        type: priceAdjustmentMode,
+        amount: Math.abs(priceAdjustment),
+        reason: priceAdjustmentMode === 'none' ? '' : priceAdjustmentReason,
+      });
       setManualLines([]);
       setCustomerName('');
+      setPriceAdjustmentMode('none');
+      setPriceAdjustmentValue('');
+      setPriceAdjustmentReason('');
       await refresh();
       onInventoryChanged();
       toast.success('Sale recorded and inventory updated.');
@@ -434,6 +631,44 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       toast.success('Order approved, sale recorded, and sent to packing.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not complete this order.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openOrderEditor = (order: any) => {
+    setEditingPendingOrder(order);
+    setOrderEditQuantities((order.items || []).map((item: any) => Number(item.quantity) || 0));
+  };
+
+  const saveOrderRevision = async () => {
+    if (!editingPendingOrder) return;
+    setBusy(true);
+    try {
+      const result = await httpsCallable(functions, 'revisePendingOrder')({ orderId: editingPendingOrder.id, quantities: orderEditQuantities });
+      const data = result.data as { total: number; refundDue: number; removedLines: number };
+      await refresh();
+      setEditingPendingOrder(null);
+      toast.success(data.refundDue > 0
+        ? `Order updated to ${money(data.total)}. Send the customer ${money(data.refundDue)} before approval.`
+        : `Order updated to ${money(data.total)}.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not update this order.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmOrderRefundSent = async (order: any) => {
+    if (!isManager) return;
+    if (!window.confirm(`Confirm that you sent the customer the ${money(order.refundDue)} refund for this order?`)) return;
+    setBusy(true);
+    try {
+      await httpsCallable(functions, 'confirmOrderRefund')({ orderId: order.id });
+      await refresh();
+      toast.success('Refund recorded. The adjusted order can now be approved.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not record the refund.');
     } finally {
       setBusy(false);
     }
@@ -478,59 +713,108 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   };
 
   const handleReverseSale = async (sale: any) => {
-    const reason = window.prompt('Return / reversal reason:');
-    if (!reason?.trim()) return;
-    if (!window.confirm(`Reverse sale ${sale.id.slice(-8).toUpperCase()} and restore its inventory?`)) return;
+    const alreadyReturned = sale.returnedItems || [];
+    setReturnSaleRecord(sale);
+    setReturnQuantities((sale.items || []).map((item: any, index: number) => {
+      const returned = alreadyReturned.filter((line: any) => line.originalIndex === index).reduce((sum: number, line: any) => sum + Number(line.quantity || 0), 0);
+      return String(Math.max(0, Number(item.quantity || 0) - returned));
+    }));
+    setReturnReason('');
+  };
+
+  const submitSaleReturn = async () => {
+    if (!returnSaleRecord || !returnReason.trim()) {
+      toast.error('Enter a return reason.');
+      return;
+    }
+    const items = returnQuantities.map((quantity, originalIndex) => ({ originalIndex, quantity: Math.floor(Number(quantity) || 0) })).filter((line) => line.quantity > 0);
+    if (items.length === 0) {
+      toast.error('Enter at least one quantity to return.');
+      return;
+    }
     setBusy(true);
     try {
-      await reverseSale(sale.id, reason, operatorId);
+      await returnSaleItems(returnSaleRecord.id, returnReason, items);
+      setReturnSaleRecord(null);
       await refresh();
       onInventoryChanged();
-      toast.success('Sale reversed and stock restored.');
+      toast.success('Return recorded and inventory restored.');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not reverse this sale.');
+      toast.error(error instanceof Error ? error.message : 'Could not record this return.');
     } finally {
       setBusy(false);
     }
   };
 
+  const renderDateRangeFilter = (prefix: string) => (
+    <div className="flex flex-wrap items-end gap-2">
+      <div className="space-y-1">
+        <Label htmlFor={`${prefix}DatePreset`} className="text-xs text-gray-500">Date range</Label>
+        <select id={`${prefix}DatePreset`} value={datePreset} onChange={(event) => setDatePreset(event.target.value as SalesDatePreset)} className="h-10 min-w-40 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-800 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black">
+          <option value="today">Today</option>
+          <option value="this_month">This month</option>
+          <option value="last_month">Last month</option>
+          <option value="this_year">This year</option>
+          <option value="custom">Custom dates</option>
+        </select>
+      </div>
+      {datePreset === 'custom' && <>
+        <div className="space-y-1"><Label htmlFor={`${prefix}DateFrom`} className="text-xs text-gray-500">From</Label><Input id={`${prefix}DateFrom`} type="date" value={customDateFrom} max={customDateTo || undefined} onChange={(event) => setCustomDateFrom(event.target.value)} className="w-36" /></div>
+        <div className="space-y-1"><Label htmlFor={`${prefix}DateTo`} className="text-xs text-gray-500">To</Label><Input id={`${prefix}DateTo`} type="date" value={customDateTo} min={customDateFrom || undefined} onChange={(event) => setCustomDateTo(event.target.value)} className="w-36" /></div>
+      </>}
+    </div>
+  );
+
   return (
     <div className="space-y-8">
-      {isManager && activeTab === 'overview' && <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Sales summary">
-        <div className="rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Today's revenue</p><p className="mt-2 text-2xl font-bold text-gray-900">{money(todayRevenue)}</p><p className="mt-1 text-xs text-gray-500">{todaySales.length} completed sales</p></div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Lifetime revenue</p><p className="mt-2 text-2xl font-bold text-gray-900">{money(lifetimeRevenue)}</p><p className="mt-1 text-xs text-gray-500">Reversed sales excluded</p></div>
+      {isManager && activeTab === 'overview' && <section className="space-y-4" aria-label="Sales summary">
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-bold text-gray-900">Sales overview</h2><p className="mt-1 text-sm text-gray-500">Sales, payment mix, and profit for the selected period.</p></div><div className="flex flex-wrap items-end gap-2">{renderDateRangeFilter('dashboard')}<Button type="button" variant="outline" onClick={() => setRecordDialog({ kind: 'sale', record: recentSales[0] })} disabled={!recentSales[0]}><Eye className="mr-2 h-4 w-4" />Latest sale</Button></div></div>
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Net sales revenue</p><p className="mt-2 break-words text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{money(dashboardRevenue)}</p><p className="mt-1 text-xs text-gray-500">{dashboardSales.length} sales after returns</p></div>
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Cost of goods sold</p><p className="mt-2 break-words text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{money(dashboardCost)}</p><p className="mt-1 text-xs text-gray-500">From recorded purchase costs</p></div>
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Gross profit</p><p className={`mt-2 break-words text-xl font-bold tabular-nums sm:text-2xl ${dashboardGrossProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{money(dashboardGrossProfit)}</p><p className="mt-1 text-xs text-gray-500">Before operating expenses</p></div>
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Discounts / surcharges</p><p className="mt-2 break-words text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{money(dashboardDiscounts)} / {money(dashboardSurcharges)}</p><p className="mt-1 text-xs text-gray-500">Recorded with reason on POS sales</p></div>
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Inventory value at cost</p><p className="mt-2 break-words text-xl font-bold tabular-nums text-gray-900 sm:text-2xl">{money(inventoryValuation.costValue)}</p><p className="mt-1 text-xs text-gray-500">Retail value {money(inventoryValuation.retailValue)}{inventoryValuation.unitsWithoutCost ? ` · ${inventoryValuation.unitsWithoutCost} units missing cost` : ''}</p></div>
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Payment mix · selected period</p>{tenderBreakdown.length === 0 ? <p className="mt-2 text-sm text-gray-500">No completed sales.</p> : <div className="mt-2 space-y-1">{tenderBreakdown.map(([label, entry]) => <div key={label} className="flex items-center justify-between gap-3 text-xs"><span className="truncate text-gray-600">{label} <span className="text-gray-400">({entry.count})</span></span><span className="shrink-0 font-semibold text-gray-900">{money(entry.total)}</span></div>)}</div>}</div>
         <div className="rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Orders awaiting review</p><p className="mt-2 text-2xl font-bold text-amber-700">{pendingOrders.length}</p><p className="mt-1 text-xs text-gray-500">Payment and stock confirmation</p></div>
-        <div className="rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Sales reversed</p><p className="mt-2 text-2xl font-bold text-gray-900">{sales.filter((sale) => sale.status === 'reversed').length}</p><p className="mt-1 text-xs text-gray-500">Recorded in the audit ledger</p></div>
+        <div className="rounded-lg border border-gray-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-gray-500">Sales returned · selected period</p><p className="mt-2 text-2xl font-bold text-gray-900">{filteredSales.filter((sale) => sale.status === 'returned' || sale.status === 'partially_returned').length}</p><p className="mt-1 text-xs text-gray-500">Full and partial returns</p></div>
+        </div>
       </section>}
 
       {isManager && activeTab === 'payments' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
-        <div className="mb-4">
-          <h2 className="text-lg font-bold text-gray-900">Payment methods and bank account</h2>
-          <p className="mt-1 text-sm text-gray-500">Choose which tenders are available for walk-in sales. Bank details are shown to online customers.</p>
+        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div><h2 className="text-lg font-bold text-gray-900">Bank accounts</h2><p className="mt-1 max-w-2xl text-sm text-gray-500">These accounts appear in online checkout and can be selected when staff record a bank transfer at POS. Add multiple accounts here, then enable the ones customers may pay into.</p></div>
+          <Button type="button" variant="outline" onClick={() => setBankAccountDrafts((current) => [...current, { id: newBankAccountId(), bankName: '', accountName: '', accountNumber: '', enabled: true }])} className="shrink-0 border-gray-200 text-gray-700"><Plus className="mr-2 h-4 w-4" />Add bank account</Button>
         </div>
-        <div className="mb-6 flex flex-wrap gap-3">
-          {(['cash', 'bank_transfer'] as PaymentMethod[]).map((method) => {
-            const enabled = paymentDetails.enabledPaymentMethods.includes(method);
-            return <label key={method} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border px-4 text-sm font-medium ${enabled ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-gray-200 text-gray-600'}`}><input type="checkbox" checked={enabled} onChange={() => void savePaymentMethods(enabled ? paymentDetails.enabledPaymentMethods.filter((entry) => entry !== method) : [...paymentDetails.enabledPaymentMethods, method])} className="h-4 w-4 accent-emerald-700" />{method === 'cash' ? 'Cash' : 'Bank transfer'}</label>;
-          })}
-        </div>
-        {paymentDetails.enabledPaymentMethods.length === 0 && <p className="mb-4 text-sm text-amber-700">Enable at least one payment method before recording a walk-in sale.</p>}
-        <div className="space-y-3">
-          {bankAccounts.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-gray-300 px-4 py-6 text-center text-sm text-gray-500">No bank accounts yet. Add the account customers should transfer into.</p>
-          ) : bankAccounts.map((account) => (
-            <div key={account.id} className="grid gap-3 rounded-lg border border-gray-200 p-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
-              <div className="space-y-1"><Label htmlFor={`bankName-${account.id}`}>Bank</Label><Input id={`bankName-${account.id}`} value={account.bankName} onChange={(event) => void saveBankAccounts(bankAccounts.map((entry) => entry.id === account.id ? { ...entry, bankName: event.target.value } : entry))} placeholder="e.g. GTBank" /></div>
-              <div className="space-y-1"><Label htmlFor={`accountName-${account.id}`}>Account name</Label><Input id={`accountName-${account.id}`} value={account.accountName} onChange={(event) => void saveBankAccounts(bankAccounts.map((entry) => entry.id === account.id ? { ...entry, accountName: event.target.value } : entry))} placeholder="Opnext Style" /></div>
-              <div className="space-y-1"><Label htmlFor={`accountNumber-${account.id}`}>Account number</Label><Input id={`accountNumber-${account.id}`} value={account.accountNumber} onChange={(event) => void saveBankAccounts(bankAccounts.map((entry) => entry.id === account.id ? { ...entry, accountNumber: event.target.value } : entry))} placeholder="0123456789" /></div>
-              <div className="flex gap-2 sm:pb-0.5">
-                <Button type="button" variant="outline" size="sm" onClick={() => void saveBankAccounts(bankAccounts.map((entry) => entry.id === account.id ? { ...entry, enabled: !entry.enabled } : entry))} className={account.enabled ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' : 'border-gray-200 text-gray-600'}>{account.enabled ? 'Enabled' : 'Disabled'}</Button>
-                <Button type="button" variant="outline" size="icon" aria-label={`Remove ${account.bankName || 'bank account'}`} disabled={bankAccounts.length === 1} onClick={() => void saveBankAccounts(bankAccounts.filter((entry) => entry.id !== account.id))} className="border-gray-200 text-red-500 hover:bg-red-500 hover:text-white hover:border-red-500"><Trash2 className="h-4 w-4" /></Button>
+        {bankAccountDrafts.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-gray-300 px-4 py-7 text-center text-sm text-gray-500">No bank accounts added. Select “Add bank account” to enter the account customers should pay into.</p>
+        ) : <div className="space-y-3">
+          {bankAccountDrafts.map((account, index) => (
+            <div key={account.id} className="rounded-2xl border border-gray-200 bg-gray-50/60 p-4 sm:p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><p className="font-semibold text-gray-900">Bank account {index + 1}</p><p className="text-xs text-gray-500">{account.bankName || 'New account'}</p></div><div className="flex items-center gap-2">
+                <button type="button" aria-pressed={account.enabled} onClick={() => setBankAccountDrafts((current) => current.map((entry) => entry.id === account.id ? { ...entry, enabled: !entry.enabled } : entry))} className={`min-h-10 rounded-lg border px-3 text-sm font-semibold ${account.enabled ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-gray-200 bg-white text-gray-600'}`}>{account.enabled ? 'Enabled for payments' : 'Disabled'}</button>
+                <Button type="button" variant="outline" size="icon" aria-label={`Remove bank account ${index + 1}`} onClick={() => setBankAccountDrafts((current) => current.filter((entry) => entry.id !== account.id))} className="border-gray-200 text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></Button>
+              </div></div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1"><Label htmlFor={`bankName-${account.id}`}>Bank name</Label><Input id={`bankName-${account.id}`} value={account.bankName} onChange={(event) => setBankAccountDrafts((current) => current.map((entry) => entry.id === account.id ? { ...entry, bankName: event.target.value } : entry))} placeholder="e.g. Opay" /></div>
+                <div className="space-y-1"><Label htmlFor={`accountName-${account.id}`}>Account name</Label><Input id={`accountName-${account.id}`} value={account.accountName} onChange={(event) => setBankAccountDrafts((current) => current.map((entry) => entry.id === account.id ? { ...entry, accountName: event.target.value } : entry))} placeholder="Account holder name" /></div>
+                <div className="space-y-1"><Label htmlFor={`accountNumber-${account.id}`}>Account number</Label><Input id={`accountNumber-${account.id}`} inputMode="numeric" value={account.accountNumber} onChange={(event) => setBankAccountDrafts((current) => current.map((entry) => entry.id === account.id ? { ...entry, accountNumber: event.target.value.replace(/\D/g, '').slice(0, 10) } : entry))} placeholder="10-digit account number" /></div>
               </div>
             </div>
           ))}
-          <Button type="button" variant="outline" onClick={() => void saveBankAccounts([...bankAccounts, { id: newBankAccountId(), bankName: '', accountName: '', accountNumber: '', enabled: true }])} className="border-gray-200 text-gray-700"><Landmark className="mr-2 h-4 w-4" />Add bank account</Button>
-          {paymentDetails.enabledPaymentMethods.includes('bank_transfer') && enabledBankAccounts(bankAccounts).length === 0 && <p className="text-sm text-amber-700">Add and enable at least one bank account so customers and staff can select where the money went.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1"><p className="text-xs text-gray-500">Changes are saved when you select Save bank accounts.</p><Button type="button" disabled={busy} onClick={() => void saveBankAccounts(bankAccountDrafts)} className="bg-gray-900 text-white hover:bg-gray-800"><Landmark className="mr-2 h-4 w-4" />{busy ? 'Saving…' : 'Save bank accounts'}</Button></div>
+        </div>}
+        {bankAccountDrafts.length > 0 && enabledBankAccounts(bankAccountDrafts).length === 0 && <p className="mt-3 text-sm text-amber-700">Enable at least one bank account for online checkout.</p>}
+        <div className="mt-8 border-t border-gray-100 pt-6">
+          <h3 className="font-semibold text-gray-900">Payment methods at POS</h3>
+          <p className="mt-1 max-w-2xl text-sm text-gray-500">These options control how staff record walk-in sales. Online checkout currently uses bank transfer.</p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            {(['cash', 'bank_transfer'] as PaymentMethod[]).map((method) => {
+              const enabled = paymentDetails.enabledPaymentMethods.includes(method);
+              return <label key={method} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border px-4 text-sm font-medium ${enabled ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-gray-200 text-gray-600'}`}><input type="checkbox" checked={enabled} onChange={() => void savePaymentMethods(enabled ? paymentDetails.enabledPaymentMethods.filter((entry) => entry !== method) : [...paymentDetails.enabledPaymentMethods, method])} className="h-4 w-4 accent-emerald-700" />{method === 'cash' ? 'Accept cash' : 'Accept bank transfers'}</label>;
+            })}
+          </div>
+          {paymentDetails.enabledPaymentMethods.length === 0 && <p className="mt-3 text-sm text-amber-700">Enable at least one payment method before staff record a sale.</p>}
         </div>
       </section>}
 
@@ -544,18 +828,22 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
             {pendingOrders.map((order) => (
               <article key={order.id} className="py-4 first:pt-0 last:pb-0">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <p className="font-semibold text-gray-900">Order #{order.id.slice(-8).toUpperCase()}</p>
-                    <p className="mt-1 text-xs text-gray-500">{dateValue(order.createdAt).toLocaleString()} · {order.email || order.userId || 'Customer'} · Bank transfer</p>
+                    <p className="mt-1 break-words text-xs text-gray-500">{dateValue(order.createdAt).toLocaleString()} · {order.customerName || order.email || 'Customer'}{order.businessName ? ` · ${order.businessName}` : ''} · Bank transfer</p>
                   </div>
                   <p className="font-bold text-gray-900">{isManager ? money(order.total) : 'Amount hidden'}</p>
                 </div>
-                <ul className="mt-3 space-y-1 text-sm text-gray-600">
-                  {(order.items || []).map((item: any, index: number) => <li key={`${order.id}-${index}`}>{item.quantity} × {item.name}{item.variantLabel ? ` (${item.variantLabel})` : ''}{isManager ? ` · ${money(item.price * item.quantity)}` : ''}</li>)}
-                </ul>
-                <p className="mt-2 text-xs font-medium capitalize text-gray-500">Payment status: {String(order.paymentStatus || 'awaiting confirmation').replace('_', ' ')}</p>
+                <p className="mt-3 text-sm text-gray-600">{(order.items || []).reduce((sum: number, item: any) => sum + Number(item.quantity || 0), 0)} units across {(order.items || []).length} products</p>
+                <p className="mt-2 line-clamp-2 text-xs text-gray-500">{(order.items || []).map((item: any) => `${item.name}${item.variantLabel ? ` (${item.variantLabel})` : ''} × ${item.quantity}`).join(' · ')}</p>
+                <p className={`mt-3 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${order.paymentStatus === 'awaiting_confirmation' ? 'bg-blue-50 text-blue-800' : order.paymentStatus === 'awaiting_payment' ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>{order.paymentStatus === 'awaiting_confirmation' ? 'Customer reports transfer sent · verify in bank' : order.paymentStatus === 'awaiting_payment' ? 'Waiting for customer transfer' : `Payment: ${String(order.paymentStatus || 'awaiting confirmation').replaceAll('_', ' ')}`}</p>
+                {order.shippingStatus === 'awaiting_quote' && <p className="mt-2 text-xs text-amber-800">Delivery fee still needs a quote.</p>}
+                {Number(order.refundDue || 0) > 0 && <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">Refund of {money(order.refundDue)} is due before this adjusted order can be approved.</p>}
                 <div className="mt-4 flex flex-wrap gap-2">
-                  <Button disabled={busy} onClick={() => void confirmOrder(order.id)} className="bg-emerald-700 text-white hover:bg-emerald-800"><PackageCheck className="mr-2 h-4 w-4" />Confirm payment & approve</Button>
+                  <Button variant="outline" onClick={() => setRecordDialog({ kind: 'order', record: order })}><Eye className="mr-2 h-4 w-4" />View order</Button>
+                  {isManager && <Button disabled={busy} variant="outline" onClick={() => openOrderEditor(order)}><Pencil className="mr-2 h-4 w-4" />Adjust items</Button>}
+                  {Number(order.refundDue || 0) > 0 && isManager && <Button disabled={busy} onClick={() => void confirmOrderRefundSent(order)} className="bg-amber-700 text-white hover:bg-amber-800">Confirm refund sent</Button>}
+                  <Button disabled={busy || Number(order.refundDue || 0) > 0} onClick={() => void confirmOrder(order.id)} className="bg-emerald-700 text-white hover:bg-emerald-800"><PackageCheck className="mr-2 h-4 w-4" />Confirm payment & approve</Button>
                   <Button disabled={busy} variant="outline" onClick={() => void cancelOrder(order.id)}>Cancel request</Button>
                 </div>
               </article>
@@ -566,7 +854,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
 
       {activeTab === 'orders' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
         <div className="mb-5"><h2 className="text-lg font-bold text-gray-900">Orders being fulfilled</h2><p className="mt-1 text-sm text-gray-500">Pack approved orders, then record dispatch and delivery.</p></div>
-        {orders.filter((order) => order.status === 'processing').length === 0 ? <p className="py-5 text-sm text-gray-500">No orders are currently being fulfilled.</p> : <div className="divide-y divide-gray-100">{orders.filter((order) => order.status === 'processing').map((order) => <article key={order.id} className="flex flex-wrap items-center justify-between gap-4 py-4"><div><p className="font-semibold text-gray-900">Order #{order.id.slice(-8).toUpperCase()}</p><p className="mt-1 text-xs capitalize text-gray-500">{order.fulfillmentStatus || 'packing'} · {(order.items || []).map((item: any) => `${item.quantity} × ${item.name}${item.variantLabel ? ` (${item.variantLabel})` : ''}`).join(', ')}</p></div><div className="flex gap-2">{order.fulfillmentStatus !== 'dispatched' && order.fulfillmentStatus !== 'delivered' && <Button disabled={busy} onClick={() => void updateFulfillment(order.id, 'dispatched')}><Truck className="mr-2 h-4 w-4" />Mark dispatched</Button>}{order.fulfillmentStatus === 'dispatched' && <Button disabled={busy} onClick={() => void updateFulfillment(order.id, 'delivered')}>Mark delivered</Button>}</div></article>)}</div>}
+        {orders.filter((order) => order.status === 'processing').length === 0 ? <p className="py-5 text-sm text-gray-500">No orders are currently being fulfilled.</p> : <div className="divide-y divide-gray-100">{orders.filter((order) => order.status === 'processing').map((order) => <article key={order.id} className="flex flex-wrap items-center justify-between gap-4 py-4"><div className="min-w-0"><p className="font-semibold text-gray-900">Order #{order.id.slice(-8).toUpperCase()}</p><p className="mt-1 text-xs capitalize text-gray-500">{order.fulfillmentStatus || 'packing'} · {(order.items || []).length} products</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => setRecordDialog({ kind: 'order', record: order })}><Eye className="mr-2 h-4 w-4" />View</Button>{order.fulfillmentStatus !== 'dispatched' && order.fulfillmentStatus !== 'delivered' && <Button disabled={busy} onClick={() => void updateFulfillment(order.id, 'dispatched')}><Truck className="mr-2 h-4 w-4" />Mark dispatched</Button>}{order.fulfillmentStatus === 'dispatched' && <Button disabled={busy} onClick={() => void updateFulfillment(order.id, 'delivered')}>Mark delivered</Button>}</div></article>)}</div>}
       </section>}
 
       {canSell && activeTab === 'pos' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
@@ -578,7 +866,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
           <div className="order-2 grid content-start grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:order-1">
             {products.filter((product) => product.status !== 'inactive' && (product.name.toLowerCase().includes(posSearch.toLowerCase()) || product.category.toLowerCase().includes(posSearch.toLowerCase()))).map((product) => {
               const inStock = product.status !== 'inactive' && !!product.variants?.length && product.variants.some((variant) => variant.stock > 0);
-              return <button key={product.id} type="button" disabled={!inStock} onClick={() => { setPosProduct(product); setPosVariantId(''); setPosQuantity(1); }} className="overflow-hidden rounded-lg border border-gray-200 bg-white text-left transition-colors hover:border-gray-500 disabled:cursor-not-allowed disabled:opacity-50">
+              return <button key={product.id} type="button" disabled={!inStock} onClick={() => { setPosProduct(product); setPosVariantId(''); setPosQuantity('1'); }} className="overflow-hidden rounded-lg border border-gray-200 bg-white text-left transition-colors hover:border-gray-500 disabled:cursor-not-allowed disabled:opacity-50">
                 <div className="aspect-[4/3] bg-gray-100"><img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /></div>
                 <div className="p-3"><p className="line-clamp-2 min-h-10 text-sm font-semibold text-gray-900">{product.name}</p><div className="mt-2 flex items-center justify-between gap-2"><span className="text-sm font-bold">{money(product.price)}</span><span className="text-xs text-gray-500">{product.variants?.length ? `${product.variants.reduce((sum, variant) => sum + variant.stock, 0)} left` : 'Variation setup needed'}</span></div></div>
               </button>;
@@ -592,8 +880,17 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                 <div className="space-y-1"><Label htmlFor="customerName">Customer (optional)</Label><Input id="customerName" value={customerName} onChange={(event) => setCustomerName(event.target.value)} placeholder="Customer name" /></div>
                 <div className="space-y-1"><Label htmlFor="paymentMethod">Payment method</Label><select id="paymentMethod" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">{paymentDetails.enabledPaymentMethods.map((method) => <option key={method} value={method}>{method === 'cash' ? 'Cash' : 'Bank transfer'}</option>)}</select></div>
                 {paymentMethod === 'bank_transfer' && <div className="space-y-1"><Label htmlFor="posPaymentAccount">Paid into</Label><select id="posPaymentAccount" value={paymentAccountId} onChange={(event) => setPaymentAccountId(event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">{enabledBankAccounts(bankAccounts).length === 0 ? <option value="">No bank account configured</option> : enabledBankAccounts(bankAccounts).map((account) => <option key={account.id} value={account.id}>{account.bankName} · {account.accountNumber}</option>)}</select></div>}
-                <div className="flex items-center justify-between text-lg font-bold"><span>Total</span><span>{money(manualTotal)}</span></div>
-                <Button type="submit" disabled={busy || manualLines.length === 0 || paymentDetails.enabledPaymentMethods.length === 0 || (paymentMethod === 'bank_transfer' && !paymentAccountId)} className="h-11 w-full bg-black text-white hover:bg-gray-800">{busy ? 'Saving sale...' : 'Complete sale'}</Button>
+                <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-3">
+                  <div className="space-y-1"><Label htmlFor="adjustmentMode">Price adjustment</Label><select id="adjustmentMode" value={priceAdjustmentMode} onChange={(event) => setPriceAdjustmentMode(event.target.value as typeof priceAdjustmentMode)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="none">No adjustment</option><option value="discount">Discount</option><option value="surcharge">Surcharge (extra charge)</option></select></div>
+                  {priceAdjustmentMode !== 'none' && <>
+                    <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-2"><div className="space-y-1"><Label htmlFor="adjustmentValue">{priceAdjustmentMode === 'discount' ? 'Discount' : 'Extra charge'}</Label><Input id="adjustmentValue" type="number" min="0" step="0.01" value={priceAdjustmentValue} onChange={(event) => setPriceAdjustmentValue(event.target.value)} placeholder="Enter amount" /></div><div className="space-y-1"><Label htmlFor="adjustmentType">Type</Label><select id="adjustmentType" value={priceAdjustmentType} onChange={(event) => setPriceAdjustmentType(event.target.value as typeof priceAdjustmentType)} className="h-10 w-full rounded-md border border-input bg-white px-2 text-sm"><option value="amount">Amount</option><option value="percent">Percent</option></select></div></div>
+                    <div className="space-y-1"><Label htmlFor="adjustmentReason">Reason (required)</Label><Input id="adjustmentReason" value={priceAdjustmentReason} onChange={(event) => setPriceAdjustmentReason(event.target.value)} placeholder="e.g. loyalty discount or urgent delivery" /></div>
+                  </>}
+                  <div className="flex justify-between text-sm"><span className="text-gray-500">Catalog subtotal</span><span>{money(manualTotal)}</span></div>
+                  {priceAdjustment !== 0 && <div className="flex justify-between text-sm"><span className="text-gray-500">{priceAdjustmentMode === 'discount' ? 'Discount' : 'Surcharge'}</span><span className={priceAdjustmentMode === 'discount' ? 'text-emerald-700' : 'text-amber-700'}>{priceAdjustmentMode === 'discount' ? '−' : '+'}{money(Math.abs(priceAdjustment))}</span></div>}
+                  <div className="flex items-center justify-between border-t border-gray-100 pt-2 text-lg font-bold"><span>Total</span><span className="tabular-nums">{money(manualNetTotal)}</span></div>
+                </div>
+                <Button type="submit" disabled={busy || manualLines.length === 0 || paymentDetails.enabledPaymentMethods.length === 0 || (paymentMethod === 'bank_transfer' && !paymentAccountId) || (priceAdjustmentMode !== 'none' && !priceAdjustmentReason.trim())} className="h-11 w-full bg-black text-white hover:bg-gray-800">{busy ? 'Saving sale...' : 'Complete sale'}</Button>
               </form>
             </div>
             {manualLines.length === 0 ? <div className="flex flex-1 items-center justify-center py-6 text-center text-sm text-gray-500">Choose a product to start this sale.</div> : <div className="max-h-[45vh] min-h-0 flex-1 divide-y divide-gray-100 overflow-y-auto xl:max-h-none">
@@ -613,7 +910,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
           <DialogHeader><DialogTitle>{posProduct?.name}</DialogTitle><DialogDescription>{posProduct?.category} · {money(posProduct?.price || 0)}</DialogDescription></DialogHeader>
           {posProduct && <div className="grid gap-5 sm:grid-cols-[180px_1fr]"><img src={posProduct.variants?.find((variant) => variant.id === posVariantId)?.imageUrl || posProduct.imageUrl} alt={posProduct.name} className="aspect-[4/5] w-full rounded-lg bg-gray-100 object-cover" /><div className="space-y-4">
             {!!posProduct.variants?.length && <fieldset className="space-y-2"><legend className="text-sm font-semibold">Available variations</legend><div className="grid gap-2">{posProduct.variants.map((variant) => <label key={variant.id} className={`flex cursor-pointer items-center justify-between rounded-md border px-3 py-2 text-sm ${posVariantId === variant.id ? 'border-black bg-gray-50' : 'border-gray-200'} ${variant.stock <= 0 ? 'cursor-not-allowed opacity-40' : ''}`}><span className="flex items-center gap-2"><input type="radio" name="pos-variant" disabled={variant.stock <= 0} checked={posVariantId === variant.id} onChange={() => setPosVariantId(variant.id)} />{getVariantLabel(variant, posProduct.variationAttributes)}</span><span className="text-xs text-gray-500">{variant.stock} available</span></label>)}</div></fieldset>}
-            <div className="space-y-2"><Label htmlFor="posQuantity">Quantity</Label><Input id="posQuantity" type="number" min="1" max={posProduct.variants?.find((variant) => variant.id === posVariantId)?.stock ?? posProduct.stock} value={posQuantity} onChange={(event) => setPosQuantity(Number(event.target.value))} /></div>
+            <div className="space-y-2"><Label htmlFor="posQuantity">Quantity</Label><Input id="posQuantity" type="number" min="1" max={posProduct.variants?.find((variant) => variant.id === posVariantId)?.stock ?? posProduct.stock} value={posQuantity} onChange={(event) => setPosQuantity(event.target.value)} /></div>
           </div></div>}
           <DialogFooter><Button type="button" variant="outline" onClick={() => setPosProduct(null)}>Cancel</Button><Button type="button" disabled={!!posProduct?.variants?.length && !posVariantId} onClick={addManualLine}><Plus className="mr-2 h-4 w-4" />Add to sale cart</Button></DialogFooter>
         </DialogContent>
@@ -622,14 +919,22 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       {isManager && activeTab === 'purchases' && <div className="space-y-6">
         <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
           <div className="mb-5"><h2 className="text-lg font-bold text-gray-900">Receive a purchase</h2><p className="mt-1 text-sm text-gray-500">Record stock as it arrives. Each receipt updates the same SKU quantities shown online and at POS.</p></div>
-          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_110px_140px_auto] md:items-end">
-            <div className="space-y-1"><Label htmlFor="purchaseProduct">Product</Label><select id="purchaseProduct" value={purchaseProductId} onChange={(event) => { setPurchaseProductId(event.target.value); setPurchaseVariantId(''); }} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="">Select product</option>{products.map((product) => <option key={product.id} value={product.id} disabled={!product.variants?.length || product.status === 'inactive'}>{product.name}{!product.variants?.length ? ' · configure variations first' : ''}</option>)}</select></div>
-            {purchaseProduct?.variants?.length ? <div className="space-y-1"><Label htmlFor="purchaseVariant">Variation</Label><select id="purchaseVariant" value={purchaseVariantId} onChange={(event) => setPurchaseVariantId(event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="">Select variation</option>{purchaseProduct.variants.map((variant) => <option key={variant.id} value={variant.id}>{getVariantLabel(variant, purchaseProduct.variationAttributes)} · {variant.stock} on hand</option>)}</select></div> : <div className="space-y-1"><Label>SKU</Label><p className="flex h-10 items-center text-sm text-gray-500">Standard item</p></div>}
-            <div className="space-y-1"><Label htmlFor="purchaseQuantity">Qty received</Label><Input id="purchaseQuantity" type="number" min="1" step="1" value={purchaseQuantity} onChange={(event) => setPurchaseQuantity(Number(event.target.value))} /></div>
-            <div className="space-y-1"><Label htmlFor="purchaseUnitCost">Unit cost (₦)</Label><Input id="purchaseUnitCost" type="number" min="0" step="0.01" value={purchaseUnitCost} onChange={(event) => setPurchaseUnitCost(Number(event.target.value))} /></div>
-            <Button type="button" variant="outline" onClick={addPurchaseLine}><Plus className="mr-2 h-4 w-4" />Add SKU</Button>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,220px)] sm:items-end">
+            <div className="space-y-1"><Label htmlFor="purchaseProduct">Search products</Label><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" /><Input id="purchaseProduct" value={purchaseProductSearch} onFocus={() => setPurchasePickerOpen(true)} onChange={(event) => { setPurchaseProductSearch(event.target.value); setPurchaseProductId(''); setPurchaseQuantities({}); setPurchasePickerOpen(true); }} placeholder="Type a product name or category" autoComplete="off" className="pl-9" /></div>{purchasePickerOpen && <div className="mt-1 max-h-64 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg">{matchingPurchaseProducts.length ? matchingPurchaseProducts.map((product) => { const disabled = !product.variants?.length || product.status === 'inactive'; return <button key={product.id} type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => { setPurchaseProductId(product.id); setPurchaseProductSearch(product.name); setPurchasePickerOpen(false); setPurchaseQuantities({}); }} className="flex w-full items-center justify-between gap-3 border-b border-gray-100 px-3 py-2.5 text-left text-sm last:border-0 hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"><span className="min-w-0"><span className="block truncate font-medium">{product.name}</span><span className="block truncate text-xs text-gray-500">{product.category || 'Uncategorized'}{disabled ? ' · Variations required or inactive' : ''}</span></span><span className="shrink-0 text-xs text-gray-500">{product.variants?.length ? `${product.variants.length} SKUs` : ''}</span></button>; }) : <p className="px-3 py-4 text-sm text-gray-500">No products found.</p>}</div>}{purchaseProduct && <p className="mt-1 text-xs text-emerald-700">Selected: {purchaseProduct.name}</p>}</div>
+            <div className="space-y-1"><Label htmlFor="purchaseUnitCost">Unit cost per variation (₦)</Label><Input id="purchaseUnitCost" type="number" min="0" step="0.01" value={purchaseUnitCost} onChange={(event) => setPurchaseUnitCost(event.target.value)} /></div>
           </div>
-          {purchaseProduct && <div className="mt-4 flex items-center gap-3 rounded-lg bg-gray-50 p-3"><img src={purchaseVariant?.imageUrl || purchaseProduct.imageUrl} alt={purchaseProduct.name} className="h-14 w-12 rounded object-cover" /><div><p className="text-sm font-semibold">{purchaseProduct.name}</p><p className="text-xs text-gray-500">{purchaseVariant ? getVariantLabel(purchaseVariant, purchaseProduct.variationAttributes) : 'Select a variation'} · {purchaseVariant?.stock ?? purchaseProduct.stock} currently on hand</p></div></div>}
+          {purchaseProduct?.variants?.length ? <div className="mt-4 space-y-2">
+            <p className="text-sm font-semibold text-gray-800">Enter the quantities received for each variation</p>
+            <div className="divide-y rounded-lg border border-gray-200">
+              {purchaseProduct.variants.map((variant) => <div key={variant.id} className="flex items-center gap-3 p-2.5">
+                <img src={variant.imageUrl || purchaseProduct.imageUrl} alt={getVariantLabel(variant, purchaseProduct.variationAttributes)} className="h-12 w-10 shrink-0 rounded object-cover" />
+                <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-gray-900">{getVariantLabel(variant, purchaseProduct.variationAttributes)}</p><p className="text-xs text-gray-500">{variant.stock} currently on hand</p></div>
+                <Label htmlFor={`purchase-quantity-${variant.id}`} className="sr-only">Quantity received for {getVariantLabel(variant, purchaseProduct.variationAttributes)}</Label>
+                <Input id={`purchase-quantity-${variant.id}`} type="number" min="0" step="1" value={purchaseQuantities[variant.id] ?? ''} onChange={(event) => setPurchaseQuantities((current) => ({ ...current, [variant.id]: event.target.value }))} placeholder="0" className="w-24" />
+              </div>)}
+            </div>
+            <Button type="button" variant="outline" onClick={addPurchaseLines}><Plus className="mr-2 h-4 w-4" />Add quantities to purchase</Button>
+          </div> : purchaseProduct ? <p className="mt-3 text-sm text-amber-700">Configure variation lines before receiving stock for this item.</p> : null}
 
           {purchaseLines.length > 0 && <form onSubmit={submitPurchase} className="mt-5 space-y-4">
             <div className="divide-y divide-gray-100 rounded-lg border border-gray-200 px-3">
@@ -648,7 +953,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
 
         <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
           <div className="mb-4"><h2 className="text-lg font-bold text-gray-900">Purchase history</h2><p className="mt-1 text-sm text-gray-500">Received quantities and supplier costs are retained for reference.</p></div>
-          {recentPurchases.length === 0 ? <p className="py-5 text-sm text-gray-500">No purchases have been recorded.</p> : <div className="divide-y divide-gray-100">{recentPurchases.map((purchase) => <article key={purchase.id} className="flex flex-wrap justify-between gap-3 py-4"><div><p className="font-semibold text-gray-900">{purchase.vendorName || purchase.supplier || 'Vendor not recorded'}{purchase.reference ? ` · ${purchase.reference}` : ''}</p><p className="mt-1 text-xs text-gray-500">{dateValue(purchase.receivedAt).toLocaleString()} · {(purchase.items || []).map((item: PurchaseLine) => `${item.quantity} × ${item.productName}${item.variantLabel ? ` (${item.variantLabel})` : ''}`).join(', ')}</p></div><p className="font-semibold">{money(purchase.totalCost)}</p></article>)}</div>}
+          {recentPurchases.length === 0 ? <p className="py-5 text-sm text-gray-500">No purchases have been recorded.</p> : <div className="divide-y divide-gray-100">{recentPurchases.map((purchase) => <article key={purchase.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="min-w-0"><p className="font-semibold text-gray-900">{purchase.vendorName || purchase.supplier || 'Vendor not recorded'}{purchase.reference ? ` · ${purchase.reference}` : ''}{purchase.status === 'reversed' && <span className="ml-2 rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">Reversed</span>}</p><p className="mt-1 text-xs text-gray-500">{dateValue(purchase.receivedAt).toLocaleString()} · {(purchase.items || []).length} product lines · Received by {staffNameFor(purchase.receivedBy, purchase.receivedByName)}</p>{purchase.status === 'reversed' && <p className="mt-1 text-xs text-red-700">Reversed by {staffNameFor(purchase.reversedBy, purchase.reversedByName)}</p>}{purchase.updatedBy && <p className="mt-1 text-xs text-gray-500">Last edited by {staffNameFor(purchase.updatedBy, purchase.updatedByName)}</p>}</div><div className="flex items-center gap-3"><p className="font-semibold tabular-nums">{money(purchase.totalCost)}</p><Button type="button" variant="outline" size="sm" onClick={() => setRecordDialog({ kind: 'purchase', record: purchase })}><Eye className="mr-2 h-4 w-4" />View</Button></div></article>)}</div>}
         </section>
       </div>}
 
@@ -657,9 +962,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
         <form onSubmit={assignStaffRole} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px_auto] sm:items-end">
           <div className="space-y-1"><Label htmlFor="staffEmail">Staff account email</Label><Input id="staffEmail" type="email" value={staffEmail} onChange={(event) => setStaffEmail(event.target.value)} placeholder="attendant@example.com" required /></div>
           <div className="space-y-1"><Label htmlFor="staffRole">Role</Label><select id="staffRole" value={staffRole} onChange={(event) => { setStaffRole(event.target.value as typeof staffRole); if (event.target.value === 'customer') setStaffCanSell(false); }} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="attendant">Store attendant</option><option value="manager">Manager</option><option value="customer">Remove staff access</option></select></div>
-          <Button type="submit" className="h-10 bg-black text-white hover:bg-gray-800">Update access</Button>
+          <Button type="submit" disabled={busy} className="h-10 bg-black text-white hover:bg-gray-800">Update access</Button>
           <label className={`flex items-center gap-2 text-sm sm:col-span-3 ${staffRole === 'customer' ? 'cursor-not-allowed text-gray-400' : 'cursor-pointer text-gray-700'}`}><input type="checkbox" className="h-4 w-4 accent-black" disabled={staffRole === 'customer'} checked={staffRole !== 'customer' && staffCanSell} onChange={(event) => setStaffCanSell(event.target.checked)} /><Banknote className="h-4 w-4" /><span>Can make sales at the POS</span></label>
         </form>
+        <div className="mt-6 border-t border-gray-100 pt-5"><h3 className="text-sm font-semibold text-gray-900">Granted staff access</h3>{staffRows.length === 0 ? <p className="py-4 text-sm text-gray-500">No staff accounts have access yet.</p> : <div className="mt-2 divide-y divide-gray-100">{staffRows.map((staff) => <div key={staff.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="break-all text-sm font-medium text-gray-900">{staff.email || staff.id}</p><p className="mt-0.5 text-xs capitalize text-gray-500">{staff.role || 'staff'}{staff.canSell ? ' · POS enabled' : ''}</p></div><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revokeStaff(staff)}>Revoke access</Button></div>)}</div>}</div>
       </section>}
 
       {isManager && activeTab === 'vendors' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
@@ -715,20 +1021,106 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
         </DialogContent>
       </Dialog>
 
+      <Dialog open={!!editingPendingOrder} onOpenChange={(open) => { if (!open) setEditingPendingOrder(null); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Adjust order #{editingPendingOrder?.id.slice(-8).toUpperCase()}</DialogTitle>
+            <DialogDescription>After agreeing changes with the customer, reduce quantities or enter zero to remove a line. Current stock is checked again when you save.</DialogDescription>
+          </DialogHeader>
+          {editingPendingOrder && <div className="space-y-4">
+            <div className="space-y-2">
+              {(editingPendingOrder.items || []).map((item: any, index: number) => {
+                const currentProduct = products.find((product) => product.id === item.productId);
+                const currentVariant = currentProduct?.variants?.find((variant) => variant.id === item.variantId);
+                const available = currentVariant?.stock ?? 0;
+                const quantity = orderEditQuantities[index] || 0;
+                const short = quantity > available;
+                return <div key={`${item.productId}-${item.variantId}-${index}`} className={`flex items-center gap-3 rounded-lg border p-3 ${short ? 'border-amber-300 bg-amber-50/50' : 'border-gray-200'}`}>
+                  <img src={item.imageUrl || currentVariant?.imageUrl || currentProduct?.imageUrl || '/placeholder.png'} alt={item.name} className="h-14 w-12 shrink-0 rounded object-cover" />
+                  <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-gray-900">{item.name}</p><p className="text-xs text-gray-500">{item.variantLabel || 'Standard'} · {money(Number(item.price || 0))} each · {available} currently available</p>{short && <p className="mt-1 text-xs font-semibold text-amber-800">Reduce to available stock or remove this line.</p>}</div>
+                  <div className="w-20 shrink-0"><Label htmlFor={`order-quantity-${index}`} className="sr-only">Quantity for {item.name}</Label><Input id={`order-quantity-${index}`} aria-label={`Quantity for ${item.name}`} type="number" min="0" max={item.quantity} step="1" value={quantity} onChange={(event) => setOrderEditQuantities((current) => current.map((value, lineIndex) => lineIndex === index ? Math.min(Number(item.quantity), Math.max(0, Math.floor(Number(event.target.value) || 0))) : value))} /></div>
+                </div>;
+              })}
+            </div>
+            <div className="rounded-lg bg-gray-50 p-3 text-sm">
+              <div className="flex justify-between"><span>Revised total</span><strong>{money(orderEditTotal)}</strong></div>
+              {editOrderWasPaid && <div className="mt-2 flex justify-between text-amber-800"><span>Refund to send</span><strong>{money(orderEditRefundPreview)}</strong></div>}
+              {editOrderWasPaid && <p className="mt-2 text-xs text-gray-500">Send the refund outside the app, then record it on the pending order before approval.</p>}
+            </div>
+          </div>}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setEditingPendingOrder(null)}>Cancel</Button>
+            <Button type="button" disabled={busy || orderEditQuantities.every((quantity) => quantity <= 0)} onClick={() => void saveOrderRevision()}>{busy ? 'Saving changes...' : 'Save adjusted order'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!recordDialog} onOpenChange={(open) => { if (!open) setRecordDialog(null); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>{recordDialog?.kind === 'order' ? `Order #${recordDialog.record.id.slice(-8).toUpperCase()}` : recordDialog?.kind === 'sale' ? `Sale #${recordDialog.record.id.slice(-8).toUpperCase()}` : `Purchase #${recordDialog?.record.id.slice(-8).toUpperCase()}`}</DialogTitle><DialogDescription>Record details and item images.</DialogDescription></DialogHeader>
+          {recordDialog && <div className="space-y-4 text-sm">
+            <div className="grid gap-2 rounded-lg bg-gray-50 p-4 sm:grid-cols-2">
+              <p><span className="text-gray-500">Date:</span> {dateValue(recordDialog.record.createdAt || recordDialog.record.receivedAt).toLocaleString()}</p>
+              {recordDialog.kind === 'order' && <><p><span className="text-gray-500">Customer:</span> {recordDialog.record.customerName || 'Not provided'}</p><p><span className="text-gray-500">Business:</span> {recordDialog.record.businessName || '—'}</p><p><span className="text-gray-500">Phone:</span> {recordDialog.record.phoneNumber || '—'}</p><p><span className="text-gray-500">Email:</span> {recordDialog.record.email || '—'}</p><p><span className="text-gray-500">Payment:</span> {recordDialog.record.paymentAccountName || 'Bank transfer'}</p><p><span className="text-gray-500">Status:</span> {recordDialog.record.status || 'pending'}</p>{recordDialog.record.originalTotal != null && <p>Original total: {money(recordDialog.record.originalTotal)}</p>}<p className="font-semibold">Adjusted total: {money(recordDialog.record.total)}</p>{Number(recordDialog.record.refundPaid || 0) > 0 && <p>Refund sent: {money(recordDialog.record.refundPaid)}</p>}{Number(recordDialog.record.refundDue || 0) > 0 && <p className="font-semibold text-amber-800">Refund due: {money(recordDialog.record.refundDue)}</p>}</>}
+              {recordDialog.kind === 'sale' && <><p><span className="text-gray-500">Customer:</span> {recordDialog.record.customerName || 'Walk-in'}</p><p><span className="text-gray-500">Recorded by:</span> {staffNameFor(recordDialog.record.completedBy, recordDialog.record.completedByName)}</p>{recordDialog.record.lastReturnedBy && <p><span className="text-gray-500">Last return recorded by:</span> {staffNameFor(recordDialog.record.lastReturnedBy, recordDialog.record.lastReturnedByName)}</p>}<p><span className="text-gray-500">Payment:</span> {recordDialog.record.paymentAccountName || recordDialog.record.paymentMethod || '—'}</p><p><span className="text-gray-500">Status:</span> {recordDialog.record.status || 'completed'}</p><p>Catalog subtotal: {money(recordDialog.record.subtotal ?? recordDialog.record.total)}</p><p>Discount: {money(recordDialog.record.discountTotal || 0)}</p><p>Surcharge: {money(recordDialog.record.surchargeTotal || 0)}</p><p className="sm:col-span-2"><span className="text-gray-500">Adjustment reason:</span> {recordDialog.record.adjustmentReason || '—'}</p><p className="font-semibold">Net total: {money(recordDialog.record.total)}</p><p>Returned: {money(recordDialog.record.returnedTotal || 0)}</p><p>Cost: {recordDialog.record.costTotal == null ? 'Not recorded' : money(recordDialog.record.costTotal)}</p><p>Gross profit: {recordDialog.record.margin == null ? 'Not recorded' : money(recordDialog.record.margin)}</p></>}
+              {recordDialog.kind === 'purchase' && <><p><span className="text-gray-500">Vendor:</span> {recordDialog.record.vendorName || recordDialog.record.supplier || '—'}</p><p><span className="text-gray-500">Reference:</span> {recordDialog.record.reference || '—'}</p><p><span className="text-gray-500">Received by:</span> {staffNameFor(recordDialog.record.receivedBy, recordDialog.record.receivedByName)}</p>{recordDialog.record.reversedBy && <p><span className="text-gray-500">Reversed by:</span> {staffNameFor(recordDialog.record.reversedBy, recordDialog.record.reversedByName)}</p>}{recordDialog.record.updatedBy && <p><span className="text-gray-500">Last edited by:</span> {staffNameFor(recordDialog.record.updatedBy, recordDialog.record.updatedByName)}</p>}<p><span className="text-gray-500">Status:</span> {recordDialog.record.status || 'received'}</p><p className="font-semibold">Total cost: {money(recordDialog.record.totalCost)}</p><p className="sm:col-span-2"><span className="text-gray-500">Notes:</span> {recordDialog.record.notes || '—'}</p></>}
+            </div>
+            <div className="space-y-2"><h3 className="font-semibold text-gray-900">Items</h3>{(recordDialog.record.items || []).map((item: any, index: number) => <div key={`${item.productId || item.productName}-${index}`} className="flex min-w-0 items-center gap-3 rounded-lg border border-gray-200 p-3"><div className="h-16 w-14 shrink-0 overflow-hidden rounded-md bg-gray-100">{item.imageUrl ? <img src={item.imageUrl} alt={item.name || item.productName || 'Item'} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><PackageCheck className="h-5 w-5 text-gray-300" /></div>}</div><div className="min-w-0 flex-1"><p className="break-words font-medium text-gray-900">{item.name || item.productName}</p><p className="mt-1 text-xs text-gray-500">{item.variantLabel || item.variationLabel || 'Standard'} · Qty {item.quantity}{item.price != null ? ` · Sale ${money(Number(item.price) * Number(item.quantity))}` : item.unitCost != null ? ` · Unit cost ${money(item.unitCost)}` : ''}{recordDialog.kind === 'sale' && item.unitCost != null ? ` · Cost ${money(Number(item.unitCost) * Number(item.quantity))}` : ''}</p></div></div>)}</div>
+          </div>}
+          <DialogFooter className="flex-wrap">{recordDialog?.kind === 'purchase' && recordDialog.record.status !== 'reversed' && <><Button type="button" variant="outline" disabled={busy} onClick={() => openPurchaseEditor(recordDialog.record)}><Pencil className="mr-2 h-4 w-4" />Edit receipt</Button><Button type="button" variant="outline" disabled={busy} onClick={() => void handleReversePurchase(recordDialog.record)} className="text-red-700 hover:text-red-800"><RotateCcw className="mr-2 h-4 w-4" />Reverse purchase</Button></>}<Button type="button" variant="outline" onClick={() => setRecordDialog(null)}>Close</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!editingPurchase} onOpenChange={(open) => { if (!open) { setEditingPurchase(null); setPurchaseEditDraft(null); } }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>Edit purchase receipt</DialogTitle><DialogDescription>Correct quantities, unit costs, vendor, or reference. Inventory will be adjusted by the difference. The edit is blocked if it would make stock negative.</DialogDescription></DialogHeader>
+          {purchaseEditDraft && <form onSubmit={savePurchaseEdit} className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1"><Label htmlFor="editPurchaseVendor">Vendor</Label><select id="editPurchaseVendor" required value={purchaseEditDraft.vendorId} onChange={(event) => setPurchaseEditDraft((current) => current ? { ...current, vendorId: event.target.value } : current)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="">Select vendor</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></div>
+              <div className="space-y-1"><Label htmlFor="editPurchaseReference">Invoice / reference</Label><Input id="editPurchaseReference" value={purchaseEditDraft.reference} onChange={(event) => setPurchaseEditDraft((current) => current ? { ...current, reference: event.target.value } : current)} /></div>
+            </div>
+            <div className="space-y-2"><h3 className="text-sm font-semibold">Received items</h3>{purchaseEditDraft.items.map((item, index) => <div key={`${item.productId}-${item.variantId}-${index}`} className="grid items-end gap-3 rounded-lg border border-gray-200 p-3 sm:grid-cols-[minmax(0,1fr)_110px_150px_auto]"><div className="min-w-0"><p className="truncate text-sm font-medium">{item.productName}</p><p className="text-xs text-gray-500">{item.variantLabel || 'Variation'}</p></div><div className="space-y-1"><Label htmlFor={`purchase-edit-qty-${index}`}>Quantity</Label><Input id={`purchase-edit-qty-${index}`} type="number" min="1" step="1" value={item.quantity} onChange={(event) => setPurchaseEditDraft((current) => current ? { ...current, items: current.items.map((line, lineIndex) => lineIndex === index ? { ...line, quantity: Number(event.target.value) } : line) } : current)} required /></div><div className="space-y-1"><Label htmlFor={`purchase-edit-cost-${index}`}>Unit cost (₦)</Label><Input id={`purchase-edit-cost-${index}`} type="number" min="0" step="0.01" value={item.unitCost} onChange={(event) => setPurchaseEditDraft((current) => current ? { ...current, items: current.items.map((line, lineIndex) => lineIndex === index ? { ...line, unitCost: Number(event.target.value) } : line) } : current)} required /></div><Button type="button" variant="ghost" size="icon" aria-label={`Remove ${item.productName}`} onClick={() => setPurchaseEditDraft((current) => current ? { ...current, items: current.items.filter((_, lineIndex) => lineIndex !== index) } : current)}><Trash2 className="h-4 w-4 text-red-600" /></Button></div>)}</div>
+            <div className="space-y-1"><Label htmlFor="editPurchaseNotes">Notes</Label><Input id="editPurchaseNotes" value={purchaseEditDraft.notes} onChange={(event) => setPurchaseEditDraft((current) => current ? { ...current, notes: event.target.value } : current)} /></div>
+            <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={() => { setEditingPurchase(null); setPurchaseEditDraft(null); }}>Cancel</Button><Button type="submit" disabled={busy || purchaseEditDraft.items.length === 0}>{busy ? 'Saving…' : 'Save receipt changes'}</Button></DialogFooter>
+          </form>}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!returnSaleRecord} onOpenChange={(open) => { if (!open) setReturnSaleRecord(null); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader><DialogTitle>Return items from sale #{returnSaleRecord?.id.slice(-8).toUpperCase()}</DialogTitle><DialogDescription>Enter the quantity being returned for each item. Stock and sale cost are adjusted when you confirm.</DialogDescription></DialogHeader>
+          {returnSaleRecord && <div className="space-y-4">
+            <div className="space-y-2">{(returnSaleRecord.items || []).map((item: any, index: number) => {
+              const returnedBefore = (returnSaleRecord.returnedItems || []).filter((line: any) => line.originalIndex === index).reduce((sum: number, line: any) => sum + Number(line.quantity || 0), 0);
+              const remaining = Math.max(0, Number(item.quantity || 0) - returnedBefore);
+              return <div key={`${item.productId}-${index}`} className="flex items-center gap-3 rounded-lg border border-gray-200 p-3"><img src={item.imageUrl || '/placeholder.png'} alt={item.name} className="h-14 w-12 shrink-0 rounded object-cover" /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{item.name}</p><p className="text-xs text-gray-500">{item.variantLabel || 'Standard'} · {remaining} available to return</p></div><Input aria-label={`Return quantity for ${item.name}`} type="text" inputMode="numeric" value={returnQuantities[index] ?? ''} onChange={(event) => setReturnQuantities((current) => current.map((quantity, lineIndex) => lineIndex === index ? event.target.value.replace(/[^0-9]/g, '') : quantity))} className="w-24" /></div>;
+            })}</div>
+            <div className="space-y-1"><Label htmlFor="returnReason">Return reason</Label><Input id="returnReason" value={returnReason} onChange={(event) => setReturnReason(event.target.value)} placeholder="Reason for the return" required /></div>
+            <p className="text-sm font-semibold">Return value: {money(returnQuantities.reduce((sum, quantity, index) => sum + Number(returnSaleRecord.items?.[index]?.price || 0) * (Number(quantity) || 0), 0))}</p>
+          </div>}
+          <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={() => setReturnSaleRecord(null)}>Cancel</Button><Button type="button" disabled={busy} onClick={() => void submitSaleReturn()}><RotateCcw className="mr-2 h-4 w-4" />{busy ? 'Recording…' : 'Record return'}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {isManager && activeTab === 'sales' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
-        <div className="mb-5"><h2 className="text-lg font-bold text-gray-900">Sales ledger</h2><p className="mt-1 text-sm text-gray-500">Completed sales are listed here; reversals remain visible for an audit trail.</p></div>
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-bold text-gray-900">Sales ledger</h2><p className="mt-1 text-sm text-gray-500">Completed sales are listed here; returns remain visible for an audit trail.</p></div><div className="flex flex-wrap items-end gap-2">{renderDateRangeFilter('sales')}<Button type="button" variant="outline" onClick={exportSales} className="self-end"><Download className="mr-2 h-4 w-4" />Export CSV</Button></div></div>
         <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Lifetime revenue</p><p className="mt-2 text-2xl font-extrabold text-gray-900">{money(lifetimeRevenue)}</p></div>
-          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Cost of goods sold</p><p className="mt-2 text-2xl font-extrabold text-gray-900">{money(lifetimeCost)}</p><p className="mt-1 text-xs text-gray-500">From recorded purchase costs</p></div>
-          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Gross margin</p><p className={`mt-2 text-2xl font-extrabold ${lifetimeMargin >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{money(lifetimeMargin)}</p><p className="mt-1 text-xs text-gray-500">{lifetimeRevenue > 0 ? `${((lifetimeMargin / lifetimeRevenue) * 100).toFixed(1)}% of revenue` : 'No revenue yet'}</p></div>
+          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Net sales revenue</p><p className="mt-2 text-2xl font-extrabold text-gray-900">{money(dashboardRevenue)}</p><p className="mt-1 text-xs text-gray-500">{dashboardSales.length} sales in selected period</p></div>
+          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Cost of goods sold</p><p className="mt-2 text-2xl font-extrabold text-gray-900">{money(dashboardCost)}</p><p className="mt-1 text-xs text-gray-500">From recorded purchase costs</p></div>
+          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Gross profit</p><p className={`mt-2 text-2xl font-extrabold ${dashboardGrossProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{money(dashboardGrossProfit)}</p></div>
           <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Payment mix</p>{tenderBreakdown.length === 0 ? <p className="mt-2 text-sm text-gray-500">No completed sales.</p> : <div className="mt-2 space-y-1">{tenderBreakdown.map(([label, entry]) => <div key={label} className="flex items-center justify-between gap-3 text-xs"><span className="truncate text-gray-600">{label}</span><span className="shrink-0 font-semibold text-gray-900">{money(entry.total)}</span></div>)}</div>}</div>
         </div>
-        {recentSales.length === 0 ? <p className="py-6 text-sm text-gray-500">No sales have been recorded yet.</p> : <div className="max-h-[560px] overflow-auto"><table className="w-full min-w-[980px] text-left text-sm"><thead className="sticky top-0 bg-white"><tr className="border-b text-xs uppercase text-gray-500"><th className="py-3 pr-4">Sale / items</th><th className="py-3 pr-4">Date</th><th className="py-3 pr-4">Source / payment</th><th className="py-3 pr-4 text-right">Total</th><th className="py-3 pr-4 text-right">Cost</th><th className="py-3 pr-4 text-right">Margin</th><th className="py-3 pr-2">Status</th><th className="py-3 text-right">Action</th></tr></thead><tbody className="divide-y divide-gray-100">{recentSales.map((sale) => {
+        {filteredSales.length === 0 ? <p className="py-6 text-sm text-gray-500">No sales match this date range.</p> : <div className="max-h-[560px] overflow-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="sticky top-0 bg-white"><tr className="border-b text-xs uppercase text-gray-500"><th className="py-3 pr-4">Sale</th><th className="py-3 pr-4">Date</th><th className="py-3 pr-4">Source / payment</th><th className="py-3 pr-4 text-right">Total</th><th className="py-3 pr-4 text-right">Cost</th><th className="py-3 pr-4 text-right">Margin</th><th className="py-3 pr-2">Status</th><th className="py-3 text-right">Actions</th></tr></thead><tbody className="divide-y divide-gray-100">{filteredSales.map((sale) => {
           const tenderLabel = describeTender(sale.paymentMethod, findBankAccount(bankAccounts, sale.paymentAccountId));
           const hasCost = sale.costTotal !== undefined && sale.costTotal !== null;
           const marginValue = Number(sale.margin ?? (Number(sale.total || 0) - Number(sale.costTotal || 0)));
-          return <tr key={sale.id}><td className="py-3 pr-4"><div className="font-medium">#{sale.id.slice(-8).toUpperCase()}</div><div className="mt-1 max-w-[300px] text-xs text-gray-500">{(sale.items || []).map((item: any) => `${item.quantity} × ${item.name}${item.variantLabel ? ` (${item.variantLabel})` : ''}`).join(', ')}</div>{sale.customerName && <div className="mt-1 text-xs text-gray-500">{sale.customerName}</div>}</td><td className="py-3 pr-4 text-gray-600">{dateValue(sale.createdAt).toLocaleString()}</td><td className="py-3 pr-4"><div className="text-gray-700">{sale.source === 'manual' ? 'Walk-in' : 'Online'}</div><div className="mt-0.5 text-xs text-gray-500">{tenderLabel}</div>{sale.paymentAccountName && sale.paymentMethod === 'bank_transfer' && <div className="mt-0.5 text-xs text-gray-400">{sale.paymentAccountName}</div>}</td><td className="py-3 pr-4 text-right font-semibold">{money(sale.total)}</td><td className="py-3 pr-4 text-right text-gray-600">{hasCost ? money(sale.costTotal) : <span className="text-gray-400">—</span>}</td><td className="py-3 pr-4 text-right">{hasCost ? <><div className={marginValue >= 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-red-600'}>{money(marginValue)}</div><div className="text-xs text-gray-500">{sale.marginPercent ?? (Number(sale.total) > 0 ? ((marginValue / Number(sale.total)) * 100).toFixed(1) : '0.0')}%</div></> : <span className="text-gray-400">—</span>}</td><td className="py-3 pr-2"><span className={sale.status === 'reversed' ? 'text-red-700' : 'text-emerald-700'}>{sale.status === 'reversed' ? 'Reversed' : 'Completed'}</span></td><td className="py-3 text-right">{sale.status === 'completed' && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleReverseSale(sale)}><RotateCcw className="mr-2 h-3.5 w-3.5" />Return</Button>}</td></tr>;
+          const returnable = sale.status === 'completed' || sale.status === 'partially_returned';
+          return <tr key={sale.id}><td className="py-3 pr-4"><div className="font-medium">#{sale.id.slice(-8).toUpperCase()}</div>{sale.customerName && <div className="mt-1 text-xs text-gray-500">{sale.customerName}</div>}</td><td className="py-3 pr-4 text-gray-600">{dateValue(sale.createdAt).toLocaleString()}</td><td className="py-3 pr-4"><div className="text-gray-700">{sale.source === 'manual' ? 'Walk-in' : 'Online'}</div><div className="mt-0.5 text-xs text-gray-500">{sale.paymentAccountName || tenderLabel}</div></td><td className="py-3 pr-4 text-right font-semibold tabular-nums">{money(sale.total)}</td><td className="py-3 pr-4 text-right tabular-nums text-gray-600">{hasCost ? money(sale.costTotal) : <span className="text-gray-400">—</span>}</td><td className="py-3 pr-4 text-right">{hasCost ? <div className={marginValue >= 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-red-600'}>{money(marginValue)}</div> : <span className="text-gray-400">—</span>}</td><td className="py-3 pr-2"><span className={sale.status === 'completed' ? 'text-emerald-700' : 'text-amber-700'}>{sale.status === 'completed' ? 'Completed' : sale.status === 'partially_returned' ? 'Partial return' : sale.status === 'returned' ? 'Returned' : sale.status}</span></td><td className="py-3 text-right"><div className="flex justify-end gap-2"><Button type="button" size="sm" variant="outline" onClick={() => setRecordDialog({ kind: 'sale', record: sale })}><Eye className="h-4 w-4" /><span className="sr-only">View sale</span></Button>{returnable && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleReverseSale(sale)}><RotateCcw className="mr-2 h-3.5 w-3.5" />Return</Button>}</div></td></tr>;
         })}</tbody></table></div>}
+        <section className="mt-7 border-t border-gray-100 pt-5">
+          <div className="mb-3"><h3 className="font-bold text-gray-900">Return audit</h3><p className="mt-1 text-xs text-gray-500">Returns recorded during the selected date range, including the staff member who processed each one.</p></div>
+          {filteredReturns.length === 0 ? <p className="py-4 text-sm text-gray-500">No returns match this date range.</p> : <div className="divide-y divide-gray-100">{filteredReturns.map((entry) => <article key={entry.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"><div><p className="font-medium text-gray-900">Sale #{String(entry.saleId || '').slice(-8).toUpperCase()} · {money(entry.total)}</p><p className="mt-1 text-xs text-gray-600">{dateValue(entry.createdAt).toLocaleString()} · Recorded by {staffNameFor(entry.returnedBy, entry.returnedByName)}</p><p className="mt-1 text-xs text-gray-500">{entry.reason || 'No reason recorded'}</p></div></article>)}</div>}
+        </section>
       </section>}
     </div>
   );

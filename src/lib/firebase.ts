@@ -34,7 +34,7 @@ export const loginWithEmail = async (email: string, password: string) => {
   }
 };
 
-export const signUpWithEmail = async (email: string, password: string, phoneNumber?: string) => {
+export const signUpWithEmail = async (email: string, password: string, fullName?: string, phoneNumber?: string, businessName?: string) => {
   try {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
     const user = userCredential.user;
@@ -43,7 +43,9 @@ export const signUpWithEmail = async (email: string, password: string, phoneNumb
     await setDoc(doc(db, 'users', user.uid), {
       uid: user.uid,
       email: user.email,
+      fullName: fullName || '',
       phoneNumber: phoneNumber || '',
+      businessName: businessName || '',
       createdAt: new Date().toISOString(),
       lastLoginAt: new Date().toISOString(),
     }, { merge: true });

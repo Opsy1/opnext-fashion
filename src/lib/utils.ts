@@ -82,6 +82,12 @@ export const getSharedProductImagePath = (productId: string, imageIndex = 0): st
 export const createShortImageLink = (product: Product, imageUrl?: string): string => {
   if (!product.id) return '';
   const images = getProductImageSources(product);
-  const imageIndex = Math.max(images.indexOf(imageUrl || product.imageUrl), 0);
+  const selectedImage = imageUrl || product.imageUrl;
+  const imageIndex = images.indexOf(selectedImage);
+
+  // Variant images may not be included in the product gallery, so keep those
+  // as direct links instead of redirecting to the gallery's first image.
+  if (imageIndex < 0 && selectedImage) return selectedImage;
+
   return `${window.location.origin}${getSharedProductImagePath(product.id, imageIndex)}`;
 };

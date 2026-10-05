@@ -1,8 +1,9 @@
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
-const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 
 initializeApp();
 const db = getFirestore();
@@ -25,6 +26,10 @@ async function requireRole(request, roles) {
   return { uid: request.auth.uid, role };
 }
 
+function actorName(request, actor) {
+  return String(request.auth?.token?.name || request.auth?.token?.email || `Staff ${actor.uid.slice(-6)}`);
+}
+
 // Walk-in sales are open to managers and to attendants a manager has
 // explicitly granted sales access to via the staff console.
 async function requireSalesAccess(request) {
@@ -36,14 +41,26 @@ async function requireSalesAccess(request) {
   throw new HttpsError('permission-denied', 'You have not been given permission to record sales.');
 }
 
-function unitCostOf(product, item) {
+function knownUnitCostOf(product, item) {
   if (item.variantId) {
     const variant = (product.variants || []).find((entry) => entry.id === item.variantId);
     const variantCost = Number(variant?.costPrice);
     if (Number.isFinite(variantCost)) return variantCost;
   }
   const productCost = Number(product.costPrice);
-  return Number.isFinite(productCost) ? productCost : 0;
+  return Number.isFinite(productCost) ? productCost : null;
+}
+
+function unitCostOf(product, item) {
+  return knownUnitCostOf(product, item) ?? 0;
+}
+
+function recordItemCosts(items, products) {
+  return items.map((item) => {
+    const product = products.get(item.productId);
+    const unitCost = product ? knownUnitCostOf(product, item) : null;
+    return unitCost == null ? item : { ...item, unitCost };
+  });
 }
 
 function costSummary(total, costTotal) {
@@ -142,6 +159,36 @@ exports.notifyNewOrder = onDocumentCreated('orders/{orderId}', async (event) => 
   });
 });
 
+// Keep customer order history available for two months, then remove expired
+// order documents while leaving the separate sales ledger intact.
+exports.deleteExpiredOrders = onSchedule({ schedule: 'every day 02:00', timeZone: 'Africa/Lagos' }, async () => {
+  const now = new Date();
+  const dayOfMonth = now.getUTCDate();
+  const cutoff = new Date(now);
+  cutoff.setUTCDate(1);
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - 2);
+  const daysInTargetMonth = new Date(Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0)).getUTCDate();
+  cutoff.setUTCDate(Math.min(dayOfMonth, daysInTargetMonth));
+  const cutoffTimestamp = Timestamp.fromDate(cutoff);
+  let deleted = 0;
+
+  while (true) {
+    const expired = await db.collection('orders')
+      .where('createdAt', '<', cutoffTimestamp)
+      .orderBy('createdAt', 'asc')
+      .limit(400)
+      .get();
+    if (expired.empty) break;
+    const batch = db.batch();
+    expired.docs.forEach((order) => batch.delete(order.ref));
+    await batch.commit();
+    deleted += expired.size;
+  }
+
+  console.info(`Deleted ${deleted} orders older than ${cutoff.toISOString()}.`);
+  return { deleted, cutoff: cutoff.toISOString() };
+});
+
 exports.recordSale = onCall(async (request) => {
   const actor = await requireSalesAccess(request);
   const items = Array.isArray(request.data?.items) ? request.data.items : [];
@@ -152,6 +199,16 @@ exports.recordSale = onCall(async (request) => {
     request.data?.paymentAccountId,
   );
   const customerName = String(request.data?.customerName || '').trim();
+  const adjustment = request.data?.adjustment || {};
+  const adjustmentType = ['discount', 'surcharge'].includes(adjustment.type) ? adjustment.type : 'none';
+  const adjustmentAmount = Number(adjustment.amount || 0);
+  const adjustmentReason = String(adjustment.reason || '').trim();
+  if (!Number.isFinite(adjustmentAmount) || adjustmentAmount < 0 || adjustmentAmount > 1000000000) {
+    throw new HttpsError('invalid-argument', 'Price adjustment amount is invalid.');
+  }
+  if (adjustmentType !== 'none' && !adjustmentReason) {
+    throw new HttpsError('invalid-argument', 'Enter a reason for the discount or surcharge.');
+  }
   const productRefs = [...new Set(items.map((item) => item.productId))].map((id) => db.doc(`products/${id}`));
   const saleRef = db.collection('sales').doc();
 
@@ -164,13 +221,13 @@ exports.recordSale = onCall(async (request) => {
     }
 
     const updated = new Map();
-    let total = 0;
+    let subtotal = 0;
     let costTotal = 0;
     for (const item of items) {
       const product = updated.get(item.productId) || snapshots.get(item.productId);
       if (!product) throw new HttpsError('not-found', 'A product in this sale could not be loaded.');
       const quantity = quantityOf(item.quantity);
-      total += getUnitPrice(product, item) * quantity;
+      subtotal += getUnitPrice(product, item) * quantity;
       costTotal += unitCostOf(product, item) * quantity;
       updated.set(item.productId, { ...product, ...changeStock(product, item, -1) });
     }
@@ -183,11 +240,20 @@ exports.recordSale = onCall(async (request) => {
       });
     }
 
+    const boundedAdjustment = adjustmentType === 'discount' ? Math.min(subtotal, adjustmentAmount) : adjustmentType === 'surcharge' ? adjustmentAmount : 0;
+    const discountTotal = adjustmentType === 'discount' ? boundedAdjustment : 0;
+    const surchargeTotal = adjustmentType === 'surcharge' ? boundedAdjustment : 0;
+    const total = Math.max(0, subtotal - discountTotal + surchargeTotal);
     const now = FieldValue.serverTimestamp();
     transaction.create(saleRef, {
       userId: null,
       customerName,
-      items,
+      items: recordItemCosts(items, snapshots),
+      subtotal: Number(subtotal.toFixed(2)),
+      discountTotal: Number(discountTotal.toFixed(2)),
+      surchargeTotal: Number(surchargeTotal.toFixed(2)),
+      adjustmentType,
+      adjustmentReason: adjustmentType === 'none' ? '' : adjustmentReason,
       total: Number(total.toFixed(2)),
       ...costSummary(total, costTotal),
       ...tender,
@@ -197,6 +263,7 @@ exports.recordSale = onCall(async (request) => {
       createdAt: now,
       completedAt: now,
       completedBy: actor.uid,
+      completedByName: actorName(request, actor),
     });
   });
 
@@ -228,7 +295,7 @@ exports.setStaffRole = onCall(async (request) => {
   if (role === 'attendant') claims.attendant = true;
   if (canSell) claims.canSell = true;
   await getAuth().setCustomUserClaims(targetUser.uid, claims);
-  await db.doc(`staff/${targetUser.uid}`).set({ uid: targetUser.uid, email, role, canSell, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await db.doc(`staff/${targetUser.uid}`).set({ uid: targetUser.uid, email, displayName: targetUser.displayName || '', role, canSell, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   return { uid: targetUser.uid, email, role, canSell };
 });
 
@@ -248,6 +315,9 @@ exports.completeOrder = onCall(async (request) => {
     }
     if (request.data?.paymentConfirmed !== true) {
       throw new HttpsError('failed-precondition', 'Confirm that payment was received before approving the order.');
+    }
+    if (Number(order.refundDue || 0) > 0) {
+      throw new HttpsError('failed-precondition', 'Send the customer the recorded refund amount before approving this adjusted order.');
     }
     const items = order.items || [];
     if (!items.length) throw new HttpsError('failed-precondition', 'This order has no items.');
@@ -281,30 +351,161 @@ exports.completeOrder = onCall(async (request) => {
       orderId,
       userId: order.userId || null,
       customerName: order.customerName || order.email || '',
-      items,
+      items: recordItemCosts(items, snapshots),
       total,
       ...costSummary(total, costTotal),
       paymentMethod: order.paymentMethod || 'bank_transfer',
       paymentAccountId: order.paymentAccountId || null,
       paymentAccountName: order.paymentMethod === 'cash' ? 'Cash' : (order.paymentAccountName || null),
-      paymentStatus: 'confirmed',
+      paymentStatus: Number(order.refundPaid || 0) > 0 ? 'partially_refunded' : 'confirmed',
       status: 'completed',
       source: 'online_order',
       createdAt: now,
       completedAt: now,
       completedBy: actor.uid,
+      completedByName: actorName(request, actor),
     });
     transaction.update(orderRef, {
       status: 'processing',
       fulfillmentStatus: 'packing',
-      paymentStatus: 'confirmed',
+      paymentStatus: Number(order.refundPaid || 0) > 0 ? 'partially_refunded' : 'confirmed',
       saleId: saleRef.id,
       completedAt: now,
       completedBy: actor.uid,
+      completedByName: actorName(request, actor),
+      updatedBy: actor.uid,
+      updatedByName: actorName(request, actor),
       updatedAt: now,
     });
   });
   return { saleId: saleRef.id };
+});
+
+// Managers can adjust quantities or remove lines from an unpaid or pending
+// online order after agreeing the change with the customer. Inventory and
+// prices are checked again transactionally before saving the revised total.
+exports.revisePendingOrder = onCall(async (request) => {
+  const actor = await requireRole(request, ['manager']);
+  const orderId = String(request.data?.orderId || '');
+  const requestedQuantities = request.data?.quantities;
+  if (!orderId || !Array.isArray(requestedQuantities)) {
+    throw new HttpsError('invalid-argument', 'An order and revised item quantities are required.');
+  }
+
+  const orderRef = db.doc(`orders/${orderId}`);
+  let revisedTotal = 0;
+  let removedLines = 0;
+  let refundDueResult = 0;
+  await db.runTransaction(async (transaction) => {
+    revisedTotal = 0;
+    removedLines = 0;
+    refundDueResult = 0;
+    const orderSnapshot = await transaction.get(orderRef);
+    if (!orderSnapshot.exists) throw new HttpsError('not-found', 'Order not found.');
+    const order = orderSnapshot.data();
+    if (order.status !== 'pending') throw new HttpsError('failed-precondition', 'Only pending orders can be adjusted.');
+    const items = Array.isArray(order.items) ? order.items : [];
+    if (requestedQuantities.length !== items.length) throw new HttpsError('invalid-argument', 'The order lines changed. Refresh and try again.');
+
+    const quantities = requestedQuantities.map((value, index) => {
+      const quantity = Number(value);
+      if (!Number.isInteger(quantity) || quantity < 0 || quantity > quantityOf(items[index].quantity)) {
+        throw new HttpsError('invalid-argument', 'Adjusted quantities must be whole numbers between zero and the ordered quantity.');
+      }
+      return quantity;
+    });
+    if (!quantities.some((quantity) => quantity > 0)) throw new HttpsError('failed-precondition', 'Keep at least one item on the order.');
+
+    const productRefs = [...new Set(items.map((item) => item.productId))].map((id) => db.doc(`products/${id}`));
+    const products = new Map();
+    for (const ref of productRefs) {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists) throw new HttpsError('not-found', 'A product in this order no longer exists.');
+      products.set(ref.id, snapshot.data());
+    }
+
+    const variantTotals = new Map();
+    const nextItems = items.map((item, index) => {
+      const quantity = quantities[index];
+      if (quantity === 0) removedLines += 1;
+      if (quantity > 0) {
+        const product = products.get(item.productId);
+        const price = getUnitPrice(product, item);
+        revisedTotal += price * quantity;
+        if (item.variantId) {
+          const key = `${item.productId}:${item.variantId}`;
+          variantTotals.set(key, (variantTotals.get(key) || 0) + quantity);
+        }
+      }
+      return { ...item, quantity };
+    }).filter((item) => item.quantity > 0);
+
+    for (const [key, quantity] of variantTotals) {
+      const [productId, variantId] = key.split(':');
+      const product = products.get(productId);
+      const variant = (product.variants || []).find((entry) => entry.id === variantId);
+      if (!variant || product.status === 'inactive' || quantityOf(variant.stock) < quantity) {
+        throw new HttpsError('failed-precondition', `${product.name}: the reduced quantity still exceeds available stock.`);
+      }
+    }
+
+    const oldTotal = Number(order.total || 0);
+    revisedTotal = Number(revisedTotal.toFixed(2));
+    if (revisedTotal > oldTotal + 0.01) throw new HttpsError('failed-precondition', 'An adjustment cannot increase the order total.');
+    const wasPaid = ['confirmed', 'refund_due', 'partially_refunded'].includes(order.paymentStatus) || Number(order.refundPaid || 0) > 0;
+    const originalTotal = wasPaid ? Number(order.originalTotal ?? oldTotal) : revisedTotal;
+    const refundPaid = Number(order.refundPaid || 0);
+    const refundDue = wasPaid ? Number(Math.max(0, originalTotal - revisedTotal - refundPaid).toFixed(2)) : 0;
+    refundDueResult = refundDue;
+    const now = FieldValue.serverTimestamp();
+    transaction.update(orderRef, {
+      items: nextItems,
+      total: revisedTotal,
+      originalTotal,
+      refundDue,
+      refundStatus: refundDue > 0 ? 'due' : (refundPaid > 0 ? 'refunded' : null),
+      paymentStatus: refundDue > 0 ? 'refund_due' : (refundPaid > 0 ? 'partially_refunded' : order.paymentStatus),
+      lastAdjustedAt: now,
+      lastAdjustedBy: actor.uid,
+      adjustmentHistory: [...(Array.isArray(order.adjustmentHistory) ? order.adjustmentHistory : []), {
+        previousTotal: oldTotal,
+        revisedTotal,
+        refundDue,
+        quantities,
+        adjustedBy: actor.uid,
+        adjustedAt: new Date(),
+      }],
+      updatedAt: now,
+    });
+  });
+  return { orderId, total: revisedTotal, refundDue: refundDueResult, removedLines };
+});
+
+exports.confirmOrderRefund = onCall(async (request) => {
+  const actor = await requireRole(request, ['manager']);
+  const orderId = String(request.data?.orderId || '');
+  if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
+  const orderRef = db.doc(`orders/${orderId}`);
+  let refundPaid = 0;
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(orderRef);
+    if (!snapshot.exists) throw new HttpsError('not-found', 'Order not found.');
+    const order = snapshot.data();
+    if (order.status !== 'pending' || order.paymentStatus !== 'refund_due' || Number(order.refundDue || 0) <= 0) {
+      throw new HttpsError('failed-precondition', 'This order has no pending refund to confirm.');
+    }
+    refundPaid = Number(order.refundPaid || 0) + Number(order.refundDue);
+    transaction.update(orderRef, {
+      refundPaid: Number(refundPaid.toFixed(2)),
+      refundDue: 0,
+      refundStatus: 'refunded',
+      refundConfirmedAt: FieldValue.serverTimestamp(),
+      refundConfirmedBy: actor.uid,
+      paymentStatus: 'partially_refunded',
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  return { orderId, refundPaid };
 });
 
 exports.updateOrderFulfillment = onCall(async (request) => {
@@ -355,4 +556,114 @@ exports.confirmOrderPayment = onCall(async (request) => {
     transaction.update(orderRef, { paymentStatus: 'confirmed', paymentConfirmedAt: FieldValue.serverTimestamp(), paymentConfirmedBy: request.auth.uid });
   });
   return { orderId, paymentStatus: 'confirmed' };
+});
+
+exports.returnSaleItems = onCall(async (request) => {
+  const actor = await requireRole(request, ['manager']);
+  const saleId = String(request.data?.saleId || '');
+  const reason = String(request.data?.reason || '').trim();
+  const requestedItems = Array.isArray(request.data?.items) ? request.data.items : [];
+  if (!saleId || !reason || requestedItems.length === 0) {
+    throw new HttpsError('invalid-argument', 'Choose at least one item quantity and enter a return reason.');
+  }
+
+  const saleRef = db.doc(`sales/${saleId}`);
+  const returnRef = db.collection('saleReturns').doc();
+  await db.runTransaction(async (transaction) => {
+    const saleSnapshot = await transaction.get(saleRef);
+    if (!saleSnapshot.exists) throw new HttpsError('not-found', 'Sale not found.');
+    const sale = saleSnapshot.data();
+    if (!['completed', 'partially_returned'].includes(sale.status)) {
+      throw new HttpsError('failed-precondition', 'This sale has no remaining quantities to return.');
+    }
+
+    const originalItems = Array.isArray(sale.items) ? sale.items : [];
+    if (originalItems.some((item) => !item.variantId)) {
+      throw new HttpsError('failed-precondition', 'A returned product is missing variation-level inventory and cannot be safely restocked.');
+    }
+    const alreadyReturned = Array.isArray(sale.returnedItems) ? sale.returnedItems : [];
+    const returnLines = requestedItems.map((requestLine) => {
+      const originalIndex = Number(requestLine.originalIndex);
+      const original = originalItems[originalIndex];
+      const quantity = quantityOf(requestLine.quantity);
+      if (!original || quantity < 1) throw new HttpsError('invalid-argument', 'A return line is invalid.');
+      const returnedBefore = alreadyReturned.filter((line) => Number(line.originalIndex) === originalIndex).reduce((sum, line) => sum + quantityOf(line.quantity), 0);
+      if (returnedBefore + quantity > quantityOf(original.quantity)) {
+        throw new HttpsError('failed-precondition', `${original.name}: return quantity exceeds the unreturned quantity.`);
+      }
+      return { originalIndex, quantity, item: original };
+    });
+
+    const productRefs = [...new Set(returnLines.map(({ item }) => item.productId))].map((id) => db.doc(`products/${id}`));
+    const productSnapshots = new Map();
+    for (const ref of productRefs) {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists) throw new HttpsError('not-found', 'A product in this return no longer exists.');
+      productSnapshots.set(ref.id, snapshot.data());
+    }
+    const orderRef = sale.orderId ? db.doc(`orders/${sale.orderId}`) : null;
+    const orderSnapshot = orderRef ? await transaction.get(orderRef) : null;
+
+    const updated = new Map();
+    let returnSubtotal = 0;
+    let returnCost = 0;
+    for (const line of returnLines) {
+      const item = line.item;
+      const product = updated.get(item.productId) || productSnapshots.get(item.productId);
+      const returnedLine = { ...item, quantity: line.quantity };
+      returnSubtotal += Number(item.price || 0) * line.quantity;
+      returnCost += (item.unitCost == null ? unitCostOf(product, item) : Number(item.unitCost)) * line.quantity;
+      updated.set(item.productId, { ...product, ...changeStock(product, returnedLine, 1) });
+    }
+
+    const originalSubtotal = Number(sale.subtotal ?? ((sale.items || []).reduce((sum, item) => sum + Number(item.price || 0) * quantityOf(item.quantity), 0)));
+    const adjustmentFactor = originalSubtotal > 0 ? Number(sale.total || 0) / originalSubtotal : 1;
+    const returnTotal = Number((returnSubtotal * adjustmentFactor).toFixed(2));
+
+    for (const [productId, product] of updated) {
+      transaction.update(db.doc(`products/${productId}`), {
+        ...(product.variants ? { variants: product.variants } : {}),
+        stock: product.stock,
+        isAvailable: product.isAvailable,
+      });
+    }
+
+    const nextReturnedItems = [...alreadyReturned, ...returnLines.map(({ originalIndex, quantity, item }) => ({ originalIndex, quantity, productId: item.productId, variantId: item.variantId || null }))];
+    const fullyReturned = originalItems.every((item, originalIndex) => nextReturnedItems.filter((line) => line.originalIndex === originalIndex).reduce((sum, line) => sum + quantityOf(line.quantity), 0) >= quantityOf(item.quantity));
+    const netTotal = Math.max(0, Number(sale.total || 0) - returnTotal);
+    const netCost = Math.max(0, Number(sale.costTotal || 0) - returnCost);
+    const now = FieldValue.serverTimestamp();
+    transaction.update(saleRef, {
+      returnedItems: nextReturnedItems,
+      returnedTotal: Number((Number(sale.returnedTotal || 0) + returnTotal).toFixed(2)),
+      total: Number(netTotal.toFixed(2)),
+      costTotal: Number(netCost.toFixed(2)),
+      ...costSummary(netTotal, netCost),
+      status: fullyReturned ? 'returned' : 'partially_returned',
+      lastReturnedAt: now,
+      lastReturnedBy: actor.uid,
+      lastReturnedByName: actorName(request, actor),
+    });
+    transaction.create(returnRef, {
+      saleId,
+      items: returnLines.map(({ originalIndex, quantity, item }) => ({ originalIndex, ...item, quantity })),
+      total: Number(returnTotal.toFixed(2)),
+      costTotal: Number(returnCost.toFixed(2)),
+      reason,
+      returnedBy: actor.uid,
+      returnedByName: actorName(request, actor),
+      createdAt: now,
+    });
+
+    if (orderRef && orderSnapshot?.exists) {
+      transaction.update(orderRef, {
+        status: fullyReturned ? 'returned' : 'partially_returned',
+        paymentStatus: fullyReturned ? 'return_recorded' : 'partial_return_recorded',
+        total: Number(Math.max(0, Number(orderSnapshot.get('total') || 0) - returnTotal).toFixed(2)),
+        returnedTotal: Number((Number(orderSnapshot.get('returnedTotal') || 0) + returnTotal).toFixed(2)),
+        updatedAt: now,
+      });
+    }
+  });
+  return { saleId, returnId: returnRef.id };
 });
