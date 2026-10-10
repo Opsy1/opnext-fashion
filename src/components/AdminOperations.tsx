@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { Minus, PackageCheck, Plus, RotateCcw, Search, Trash2, Truck, Pencil, Store, Landmark, Banknote, Eye, Download } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Banknote, Box, Check, Download, Eye, Landmark, Minus, PackageCheck, Pencil, Plus, RotateCcw, Search, Store, Trash2, Truck } from 'lucide-react';
 import { toast } from 'sonner';
 import { db, functions } from '../lib/firebase';
 import { Product } from '../types';
@@ -51,6 +51,23 @@ const money = (value: number) => `₦${Number(value || 0).toLocaleString('en-NG'
 const dateValue = (value: any) => value?.toDate ? value.toDate() : new Date(value || 0);
 const emptyVendorForm = { name: '', contactName: '', phone: '', email: '', address: '', notes: '' };
 type SalesDatePreset = 'today' | 'this_month' | 'last_month' | 'this_year' | 'custom';
+interface SalesByItemRow {
+  productId: string;
+  name: string;
+  category: string;
+  imageUrl: string;
+  currentStock: number;
+  grossUnits: number;
+  unitsReturned: number;
+  unitsSold: number;
+  revenue: number;
+  cost: number;
+  margin: number;
+  salesCount: number;
+  avgPrice: number;
+  variants: { id: string; label: string; units: number }[];
+  lastSoldAt: number;
+}
 const dateInputValue = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const dateRangeFor = (preset: SalesDatePreset, from: string, to: string) => {
   const now = new Date();
@@ -98,6 +115,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const [purchaseVendorId, setPurchaseVendorId] = useState('');
   const [purchaseReference, setPurchaseReference] = useState('');
   const [purchaseNotes, setPurchaseNotes] = useState('');
+  const [purchaseStep, setPurchaseStep] = useState<1 | 2 | 3>(1);
   const [editingPurchase, setEditingPurchase] = useState<any | null>(null);
   const [purchaseEditDraft, setPurchaseEditDraft] = useState<{ vendorId: string; reference: string; notes: string; items: PurchaseLine[] } | null>(null);
   const [recordDialog, setRecordDialog] = useState<{ kind: 'order' | 'sale' | 'purchase'; record: any } | null>(null);
@@ -115,6 +133,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const [priceAdjustmentValue, setPriceAdjustmentValue] = useState('');
   const [priceAdjustmentReason, setPriceAdjustmentReason] = useState('');
   const [bankAccountDrafts, setBankAccountDrafts] = useState<BankAccount[]>([]);
+  const [reportSearch, setReportSearch] = useState('');
+  const [reportSource, setReportSource] = useState<'all' | 'manual' | 'online_order'>('all');
+  const [reportSort, setReportSort] = useState<'units' | 'revenue' | 'margin' | 'name'>('units');
+  const [reportCategory, setReportCategory] = useState('all');
 
   const bankAccounts = useMemo(() => normalizeBankAccounts(paymentDetails), [paymentDetails]);
   const manualTotal = manualLines.reduce((sum, line) => sum + line.price * line.quantity, 0);
@@ -131,6 +153,8 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     .sort((left, right) => left.name.localeCompare(right.name))
     .slice(0, 10);
   const purchaseTotalCost = purchaseLines.reduce((sum, line) => sum + line.unitCost * line.quantity, 0);
+  const purchaseUnitCount = purchaseLines.reduce((sum, line) => sum + line.quantity, 0);
+  const purchaseActiveStep = purchaseLines.length === 0 ? 1 : purchaseStep;
   const orderEditTotal = editingPendingOrder
     ? (editingPendingOrder.items || []).reduce((sum: number, item: any, index: number) => sum + Number(item.price || 0) * (orderEditQuantities[index] || 0), 0)
     : 0;
@@ -211,6 +235,91 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     }
     return { costValue, retailValue, unitsWithoutCost };
   }, [products, purchaseRows]);
+  const itemSalesReport = useMemo(() => {
+    const rows = new Map<string, SalesByItemRow>();
+    const reportSales = filteredSales.filter((sale) => reportSource === 'all' || (sale.source || 'manual') === reportSource);
+    const blankRow = (productId: string, item: any): SalesByItemRow => {
+      const product = products.find((entry) => entry.id === productId);
+      return {
+        productId,
+        name: product?.name || item?.name || 'Unnamed product',
+        category: product?.category || '',
+        imageUrl: product?.imageUrl || item?.imageUrl || '',
+        currentStock: Number(product?.stock || 0),
+        grossUnits: 0,
+        unitsReturned: 0,
+        unitsSold: 0,
+        revenue: 0,
+        cost: 0,
+        margin: 0,
+        salesCount: 0,
+        avgPrice: 0,
+        variants: [],
+        lastSoldAt: 0,
+      };
+    };
+
+    for (const sale of reportSales) {
+      const items = Array.isArray(sale.items) ? sale.items : [];
+      const returnedItems = Array.isArray(sale.returnedItems) ? sale.returnedItems : [];
+      const countedProducts = new Set<string>();
+      for (const item of items) {
+        const productId = String(item.productId || '');
+        if (!productId) continue;
+        const row = rows.get(productId) || blankRow(productId, item);
+        const quantity = Math.max(0, Number(item.quantity) || 0);
+        const price = Number(item.price) || 0;
+        const unitCost = item.unitCost == null ? 0 : Math.max(0, Number(item.unitCost) || 0);
+        row.grossUnits += quantity;
+        row.revenue += price * quantity;
+        row.cost += unitCost * quantity;
+        if (item.variantId) {
+          const variantId = String(item.variantId);
+          const label = String(item.variantLabel || getVariantLabel({ id: variantId, attributes: item.variantAttributes || {}, stock: 0 }));
+          const variant = row.variants.find((entry) => entry.id === variantId);
+          if (variant) variant.units += quantity;
+          else row.variants.push({ id: variantId, label, units: quantity });
+        }
+        if (!countedProducts.has(productId)) {
+          row.salesCount += 1;
+          countedProducts.add(productId);
+        }
+        row.lastSoldAt = Math.max(row.lastSoldAt, dateValue(sale.createdAt).getTime());
+        rows.set(productId, row);
+      }
+      for (const line of returnedItems) {
+        const row = rows.get(String(line.productId || ''));
+        if (!row) continue;
+        row.unitsReturned += Math.max(0, Number(line.quantity) || 0);
+      }
+    }
+
+    return [...rows.values()].map((row) => {
+      const unitsSold = Math.max(0, row.grossUnits - row.unitsReturned);
+      const avgPrice = row.grossUnits > 0 ? row.revenue / row.grossUnits : 0;
+      const avgCost = row.grossUnits > 0 ? row.cost / row.grossUnits : 0;
+      const revenue = Number((avgPrice * unitsSold).toFixed(2));
+      const cost = Number((avgCost * unitsSold).toFixed(2));
+      return { ...row, unitsSold, avgPrice, revenue, cost, margin: Number((revenue - cost).toFixed(2)) };
+    });
+  }, [filteredSales, products, reportSource]);
+  const reportCategories = useMemo(
+    () => [...new Set(itemSalesReport.map((row) => row.category).filter(Boolean))].sort((left, right) => left.localeCompare(right)),
+    [itemSalesReport],
+  );
+  const reportRows = useMemo(() => {
+    const needle = reportSearch.trim().toLowerCase();
+    const matched = itemSalesReport.filter((row) => {
+      if (reportCategory !== 'all' && row.category !== reportCategory) return false;
+      if (!needle) return true;
+      return `${row.name} ${row.category}`.toLowerCase().includes(needle);
+    });
+    if (reportSort === 'units') matched.sort((left, right) => right.unitsSold - left.unitsSold);
+    else if (reportSort === 'revenue') matched.sort((left, right) => right.revenue - left.revenue);
+    else if (reportSort === 'margin') matched.sort((left, right) => right.margin - left.margin);
+    else matched.sort((left, right) => left.name.localeCompare(right.name));
+    return matched;
+  }, [itemSalesReport, reportSearch, reportCategory, reportSort]);
   const vendorStats = useMemo(() => {
     const stats = new Map<string, { totalCost: number; receipts: number; units: number; lastReceivedAt: any }>();
     const byName = new Map<string, string>();
@@ -278,6 +387,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   useEffect(() => {
     onPurchaseCostsChange?.(latestUnitCostByProduct(purchaseRows));
   }, [purchaseRows, onPurchaseCostsChange]);
+
+  useEffect(() => {
+    if (purchaseLines.length === 0 && purchaseStep !== 1) setPurchaseStep(1);
+  }, [purchaseLines.length, purchaseStep]);
 
   useEffect(() => {
     if (!paymentDetails.enabledPaymentMethods.includes(paymentMethod) && paymentDetails.enabledPaymentMethods.length > 0) {
@@ -369,6 +482,18 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = `sales-history-${new Date().toISOString().slice(0, 10)}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportItemReport = () => {
+    const columns = ['productId', 'product', 'category', 'unitsSold', 'unitsReturned', 'revenue', 'cost', 'grossProfit', 'currentStock', 'lastSoldAt'];
+    const rows = reportRows.map((row) => [row.productId, row.name, row.category, row.unitsSold, row.unitsReturned, row.revenue.toFixed(2), row.cost.toFixed(2), row.margin.toFixed(2), row.currentStock, row.lastSoldAt ? new Date(row.lastSoldAt).toISOString() : '']);
+    const csv = [columns, ...rows].map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `sales-by-item-${dateInputValue(new Date())}.csv`;
     anchor.click();
     URL.revokeObjectURL(url);
   };
@@ -699,12 +824,12 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     }
   };
 
-  const updateFulfillment = async (orderId: string, status: 'dispatched' | 'delivered') => {
+  const updateFulfillment = async (orderId: string, status: 'dispatched') => {
     setBusy(true);
     try {
       await httpsCallable(functions, 'updateOrderFulfillment')({ orderId, status });
       await refresh();
-      toast.success(status === 'dispatched' ? 'Order marked as dispatched.' : 'Order marked as delivered.');
+      toast.success('Order marked as dispatched.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not update fulfillment.');
     } finally {
@@ -854,7 +979,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
 
       {activeTab === 'orders' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
         <div className="mb-5"><h2 className="text-lg font-bold text-gray-900">Orders being fulfilled</h2><p className="mt-1 text-sm text-gray-500">Pack approved orders, then record dispatch and delivery.</p></div>
-        {orders.filter((order) => order.status === 'processing').length === 0 ? <p className="py-5 text-sm text-gray-500">No orders are currently being fulfilled.</p> : <div className="divide-y divide-gray-100">{orders.filter((order) => order.status === 'processing').map((order) => <article key={order.id} className="flex flex-wrap items-center justify-between gap-4 py-4"><div className="min-w-0"><p className="font-semibold text-gray-900">Order #{order.id.slice(-8).toUpperCase()}</p><p className="mt-1 text-xs capitalize text-gray-500">{order.fulfillmentStatus || 'packing'} · {(order.items || []).length} products</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => setRecordDialog({ kind: 'order', record: order })}><Eye className="mr-2 h-4 w-4" />View</Button>{order.fulfillmentStatus !== 'dispatched' && order.fulfillmentStatus !== 'delivered' && <Button disabled={busy} onClick={() => void updateFulfillment(order.id, 'dispatched')}><Truck className="mr-2 h-4 w-4" />Mark dispatched</Button>}{order.fulfillmentStatus === 'dispatched' && <Button disabled={busy} onClick={() => void updateFulfillment(order.id, 'delivered')}>Mark delivered</Button>}</div></article>)}</div>}
+        {orders.filter((order) => order.status === 'processing').length === 0 ? <p className="py-5 text-sm text-gray-500">No orders are currently being fulfilled.</p> : <div className="divide-y divide-gray-100">{orders.filter((order) => order.status === 'processing').map((order) => { const wasDispatched = order.fulfillmentStatus === 'dispatched' || order.fulfillmentStatus === 'delivered'; return <article key={order.id} className="flex flex-wrap items-center justify-between gap-4 py-4"><div className="min-w-0"><p className="font-semibold text-gray-900">Order #{order.id.slice(-8).toUpperCase()}</p><p className="mt-1 text-xs capitalize text-gray-500">{wasDispatched ? 'dispatched' : order.fulfillmentStatus || 'packing'} · {(order.items || []).length} products</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => setRecordDialog({ kind: 'order', record: order })}><Eye className="mr-2 h-4 w-4" />View</Button>{!wasDispatched && <Button disabled={busy} onClick={() => void updateFulfillment(order.id, 'dispatched')}><Truck className="mr-2 h-4 w-4" />Mark dispatched</Button>}</div></article>; })}</div>}
       </section>}
 
       {canSell && activeTab === 'pos' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
@@ -917,38 +1042,145 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       </Dialog>
 
       {isManager && activeTab === 'purchases' && <div className="space-y-6">
-        <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
-          <div className="mb-5"><h2 className="text-lg font-bold text-gray-900">Receive a purchase</h2><p className="mt-1 text-sm text-gray-500">Record stock as it arrives. Each receipt updates the same SKU quantities shown online and at POS.</p></div>
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,220px)] sm:items-end">
-            <div className="space-y-1"><Label htmlFor="purchaseProduct">Search products</Label><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" /><Input id="purchaseProduct" value={purchaseProductSearch} onFocus={() => setPurchasePickerOpen(true)} onChange={(event) => { setPurchaseProductSearch(event.target.value); setPurchaseProductId(''); setPurchaseQuantities({}); setPurchasePickerOpen(true); }} placeholder="Type a product name or category" autoComplete="off" className="pl-9" /></div>{purchasePickerOpen && <div className="mt-1 max-h-64 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg">{matchingPurchaseProducts.length ? matchingPurchaseProducts.map((product) => { const disabled = !product.variants?.length || product.status === 'inactive'; return <button key={product.id} type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => { setPurchaseProductId(product.id); setPurchaseProductSearch(product.name); setPurchasePickerOpen(false); setPurchaseQuantities({}); }} className="flex w-full items-center justify-between gap-3 border-b border-gray-100 px-3 py-2.5 text-left text-sm last:border-0 hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"><span className="min-w-0"><span className="block truncate font-medium">{product.name}</span><span className="block truncate text-xs text-gray-500">{product.category || 'Uncategorized'}{disabled ? ' · Variations required or inactive' : ''}</span></span><span className="shrink-0 text-xs text-gray-500">{product.variants?.length ? `${product.variants.length} SKUs` : ''}</span></button>; }) : <p className="px-3 py-4 text-sm text-gray-500">No products found.</p>}</div>}{purchaseProduct && <p className="mt-1 text-xs text-emerald-700">Selected: {purchaseProduct.name}</p>}</div>
-            <div className="space-y-1"><Label htmlFor="purchaseUnitCost">Unit cost per variation (₦)</Label><Input id="purchaseUnitCost" type="number" min="0" step="0.01" value={purchaseUnitCost} onChange={(event) => setPurchaseUnitCost(event.target.value)} /></div>
+        <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+          <div className="border-b border-gray-100 bg-gradient-to-br from-gray-50 to-white px-5 py-6 sm:px-8">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-black text-white shadow-sm"><Truck className="h-5 w-5" /></span>
+                <div>
+                  <h2 className="text-lg font-bold text-gray-900">Receive a purchase</h2>
+                  <p className="mt-1 max-w-xl text-sm text-gray-500">Record stock as it arrives. Each receipt updates the same SKU quantities shown online and at POS.</p>
+                </div>
+              </div>
+              {purchaseLines.length > 0 && <div className="rounded-xl border border-gray-200 bg-white px-4 py-2 text-right shadow-sm"><p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Receipt cost</p><p className="text-lg font-bold tabular-nums text-gray-900">{money(purchaseTotalCost)}</p></div>}
+            </div>
           </div>
-          {purchaseProduct?.variants?.length ? <div className="mt-4 space-y-2">
-            <p className="text-sm font-semibold text-gray-800">Enter the quantities received for each variation</p>
-            <div className="divide-y rounded-lg border border-gray-200">
-              {purchaseProduct.variants.map((variant) => <div key={variant.id} className="flex items-center gap-3 p-2.5">
-                <img src={variant.imageUrl || purchaseProduct.imageUrl} alt={getVariantLabel(variant, purchaseProduct.variationAttributes)} className="h-12 w-10 shrink-0 rounded object-cover" />
-                <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-gray-900">{getVariantLabel(variant, purchaseProduct.variationAttributes)}</p><p className="text-xs text-gray-500">{variant.stock} currently on hand</p></div>
-                <Label htmlFor={`purchase-quantity-${variant.id}`} className="sr-only">Quantity received for {getVariantLabel(variant, purchaseProduct.variationAttributes)}</Label>
-                <Input id={`purchase-quantity-${variant.id}`} type="number" min="0" step="1" value={purchaseQuantities[variant.id] ?? ''} onChange={(event) => setPurchaseQuantities((current) => ({ ...current, [variant.id]: event.target.value }))} placeholder="0" className="w-24" />
-              </div>)}
-            </div>
-            <Button type="button" variant="outline" onClick={addPurchaseLines}><Plus className="mr-2 h-4 w-4" />Add quantities to purchase</Button>
-          </div> : purchaseProduct ? <p className="mt-3 text-sm text-amber-700">Configure variation lines before receiving stock for this item.</p> : null}
 
-          {purchaseLines.length > 0 && <form onSubmit={submitPurchase} className="mt-5 space-y-4">
-            <div className="divide-y divide-gray-100 rounded-lg border border-gray-200 px-3">
-              {purchaseLines.map((line, index) => <div key={`${line.productId}-${line.variantId}-${index}`} className="flex flex-wrap items-center gap-3 py-3 text-sm"><span className="min-w-[180px] flex-1 font-medium">{line.quantity} × {line.productName}{line.variantLabel ? ` (${line.variantLabel})` : ''}</span><span className="text-gray-500">Unit {money(line.unitCost)}</span><span className="font-semibold">{money(line.unitCost * line.quantity)}</span><Button type="button" size="icon" variant="ghost" aria-label="Remove purchase SKU" onClick={() => setPurchaseLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}><Trash2 className="h-4 w-4 text-red-600" /></Button></div>)}
-              <div className="flex justify-between py-3 font-bold"><span>Receipt cost</span><span>{money(purchaseTotalCost)}</span></div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
-              <div className="space-y-1"><Label htmlFor="purchaseVendor">Vendor</Label><select id="purchaseVendor" value={purchaseVendorId} onChange={(event) => setPurchaseVendorId(event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm" required><option value="">Select vendor</option>{vendors.filter((vendor) => vendor.status !== 'inactive').map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></div>
-              <div className="space-y-1"><Label htmlFor="purchaseReference">Invoice / reference</Label><Input id="purchaseReference" value={purchaseReference} onChange={(event) => setPurchaseReference(event.target.value)} placeholder="Invoice number" /></div>
-              <div className="space-y-1"><Label htmlFor="purchaseNotes">Notes</Label><Input id="purchaseNotes" value={purchaseNotes} onChange={(event) => setPurchaseNotes(event.target.value)} placeholder="Optional notes" /></div>
-            </div>
-            {vendors.length === 0 && <p className="text-sm text-amber-700">Add a vendor in the Vendors section before receiving stock so purchases can be tracked.</p>}
-            <div className="flex justify-end"><Button type="submit" disabled={busy || vendors.length === 0} className="bg-black text-white hover:bg-gray-800"><Truck className="mr-2 h-4 w-4" />{busy ? 'Receiving purchase...' : 'Receive purchase'}</Button></div>
-          </form>}
+          <div className="border-b border-gray-100 bg-white px-5 py-4 sm:px-8">
+            <ol className="flex items-center gap-2 sm:gap-3">
+              {([
+                { step: 1, label: 'Add stock' },
+                { step: 2, label: 'Review receipt' },
+                { step: 3, label: 'Record details' },
+              ] as const).map((entry, index) => {
+                const isCurrent = purchaseActiveStep === entry.step;
+                const isComplete = purchaseActiveStep > entry.step;
+                const canOpen = entry.step <= purchaseActiveStep || purchaseLines.length > 0;
+                return (
+                  <React.Fragment key={entry.step}>
+                    {index > 0 && <span className={`h-0.5 flex-1 rounded-full ${purchaseActiveStep > index ? 'bg-emerald-500' : 'bg-gray-200'}`} />}
+                    <button
+                      type="button"
+                      disabled={!canOpen}
+                      onClick={() => setPurchaseStep(entry.step)}
+                      className="flex items-center gap-2 rounded-lg text-left transition-opacity disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold transition-colors ${isCurrent ? 'bg-black text-white shadow-sm' : isComplete ? 'bg-emerald-600 text-white' : 'border border-gray-300 bg-white text-gray-400'}`}>{isComplete ? <Check className="h-4 w-4" /> : entry.step}</span>
+                      <span className={`hidden text-sm font-semibold sm:block ${isCurrent ? 'text-gray-900' : isComplete ? 'text-emerald-700' : 'text-gray-500'}`}>{entry.label}</span>
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </ol>
+          </div>
+
+          <div className="p-5 sm:p-8">
+            {purchaseActiveStep === 1 && <div className="space-y-5">
+              <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,220px)] lg:items-start">
+                <div className="space-y-1.5">
+                  <Label htmlFor="purchaseProduct">Search products</Label>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <Input id="purchaseProduct" value={purchaseProductSearch} onFocus={() => setPurchasePickerOpen(true)} onChange={(event) => { setPurchaseProductSearch(event.target.value); setPurchaseProductId(''); setPurchaseQuantities({}); setPurchasePickerOpen(true); }} placeholder="Type a product name or category" autoComplete="off" className="h-11 pl-9" />
+                  </div>
+                  {purchasePickerOpen && <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-lg">{matchingPurchaseProducts.length ? matchingPurchaseProducts.map((product) => { const disabled = !product.variants?.length || product.status === 'inactive'; return <button key={product.id} type="button" disabled={disabled} onMouseDown={(event) => event.preventDefault()} onClick={() => { setPurchaseProductId(product.id); setPurchaseProductSearch(product.name); setPurchasePickerOpen(false); setPurchaseQuantities({}); }} className="flex w-full items-center justify-between gap-3 border-b border-gray-100 px-3 py-2.5 text-left text-sm last:border-0 hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-400"><span className="min-w-0"><span className="block truncate font-medium">{product.name}</span><span className="block truncate text-xs text-gray-500">{product.category || 'Uncategorized'}{disabled ? ' · Variations required or inactive' : ''}</span></span><span className="shrink-0 text-xs text-gray-500">{product.variants?.length ? `${product.variants.length} SKUs` : ''}</span></button>; }) : <p className="px-3 py-4 text-sm text-gray-500">No products found.</p>}</div>}
+                  {purchaseProduct && <p className="text-xs font-medium text-emerald-700">Selected: {purchaseProduct.name}</p>}
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="purchaseUnitCost">Unit cost per variation (₦)</Label>
+                  <Input id="purchaseUnitCost" type="number" min="0" step="0.01" value={purchaseUnitCost} onChange={(event) => setPurchaseUnitCost(event.target.value)} className="h-11" />
+                </div>
+              </div>
+
+              {purchaseProduct?.variants?.length ? <div className="space-y-3">
+                <div className="flex flex-wrap items-end justify-between gap-2">
+                  <p className="text-sm font-semibold text-gray-800">Enter the quantities received for each variation</p>
+                  <p className="text-xs text-gray-500">Leave a variation at 0 to skip it</p>
+                </div>
+                <div className="overflow-hidden rounded-xl border border-gray-200">
+                  {purchaseProduct.variants.map((variant, index) => {
+                    const quantity = Math.floor(Number(purchaseQuantities[variant.id]) || 0);
+                    const cost = Number(purchaseUnitCost) || 0;
+                    const hasQuantity = quantity > 0;
+                    return <div key={variant.id} className={`flex flex-wrap items-center gap-3 p-3 transition-colors ${index > 0 ? 'border-t border-gray-100' : ''} ${hasQuantity ? 'bg-emerald-50/50' : ''}`}>
+                      <img src={variant.imageUrl || purchaseProduct.imageUrl} alt={getVariantLabel(variant, purchaseProduct.variationAttributes)} className="h-14 w-12 shrink-0 rounded-lg border border-gray-100 bg-gray-50 object-cover" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-gray-900">{getVariantLabel(variant, purchaseProduct.variationAttributes)}</p>
+                        <p className="text-xs text-gray-500">{variant.stock} currently on hand</p>
+                      </div>
+                      {hasQuantity && <span className="text-sm font-semibold tabular-nums text-emerald-700">{money(quantity * cost)}</span>}
+                      <div className="flex items-center gap-2">
+                        <Label htmlFor={`purchase-quantity-${variant.id}`} className="text-xs font-medium text-gray-500">Qty</Label>
+                        <Input id={`purchase-quantity-${variant.id}`} type="number" min="0" step="1" value={purchaseQuantities[variant.id] ?? ''} onChange={(event) => setPurchaseQuantities((current) => ({ ...current, [variant.id]: event.target.value }))} placeholder="0" className="h-10 w-24 text-center" />
+                      </div>
+                    </div>;
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs text-gray-500">Added lines are priced at the unit cost above.</p>
+                  <Button type="button" variant="outline" onClick={addPurchaseLines} className="h-11"><Plus className="mr-2 h-4 w-4" />Add quantities to purchase</Button>
+                </div>
+              </div> : purchaseProduct ? <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">Configure variation lines before receiving stock for this item.</p> : <div className="rounded-xl border border-dashed border-gray-300 px-4 py-8 text-center"><p className="text-sm font-medium text-gray-700">Pick a product to begin</p><p className="mt-1 text-xs text-gray-500">Search above, set the unit cost, then enter the quantities that arrived.</p></div>}
+            </div>}
+
+            {purchaseActiveStep === 2 && <div className="space-y-5">
+              {purchaseLines.length === 0 ? <div className="rounded-xl border border-dashed border-gray-300 px-4 py-8 text-center"><p className="text-sm font-medium text-gray-700">No stock added yet</p><p className="mt-1 text-xs text-gray-500">Add products and quantities in the first step.</p></div> : <>
+                <div className="space-y-2">
+                  {purchaseLines.map((line, index) => {
+                    const product = products.find((entry) => entry.id === line.productId);
+                    const variant = product?.variants?.find((entry) => entry.id === line.variantId);
+                    const image = variant?.imageUrl || product?.imageUrl;
+                    return <div key={`${line.productId}-${line.variantId}-${index}`} className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
+                      {image ? <img src={image} alt={line.productName} className="h-14 w-12 shrink-0 rounded-lg border border-gray-100 bg-gray-50 object-cover" /> : <span className="flex h-14 w-12 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-xs text-gray-400">SKU</span>}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-gray-900">{line.productName}</p>
+                        <p className="truncate text-xs text-gray-500">{line.variantLabel || 'Variation'}</p>
+                      </div>
+                      <div className="w-16 text-right"><p className="text-[11px] font-medium uppercase text-gray-400">Qty</p><p className="text-sm font-semibold tabular-nums text-gray-900">{line.quantity}</p></div>
+                      <div className="w-24 text-right"><p className="text-[11px] font-medium uppercase text-gray-400">Unit</p><p className="text-sm tabular-nums text-gray-700">{money(line.unitCost)}</p></div>
+                      <div className="w-28 text-right"><p className="text-[11px] font-medium uppercase text-gray-400">Line total</p><p className="text-sm font-bold tabular-nums text-gray-900">{money(line.unitCost * line.quantity)}</p></div>
+                      <Button type="button" size="icon" variant="ghost" aria-label="Remove purchase SKU" onClick={() => setPurchaseLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} className="text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></Button>
+                    </div>;
+                  })}
+                </div>
+                <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+                  <div className="flex items-center justify-between text-sm text-gray-600"><span>{purchaseLines.length} SKU line{purchaseLines.length === 1 ? '' : 's'} · {purchaseUnitCount} unit{purchaseUnitCount === 1 ? '' : 's'}</span><span className="tabular-nums">{money(purchaseTotalCost)}</span></div>
+                  <div className="mt-3 flex items-center justify-between border-t border-gray-200 pt-3 text-base font-bold text-gray-900"><span>Receipt cost</span><span className="tabular-nums">{money(purchaseTotalCost)}</span></div>
+                </div>
+              </>}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <Button type="button" variant="outline" onClick={() => setPurchaseStep(1)} className="h-11"><ArrowLeft className="mr-2 h-4 w-4" />Add more stock</Button>
+                <Button type="button" disabled={purchaseLines.length === 0} onClick={() => setPurchaseStep(3)} className="h-11 bg-black text-white hover:bg-gray-800">Continue<ArrowRight className="ml-2 h-4 w-4" /></Button>
+              </div>
+            </div>}
+
+            {purchaseActiveStep === 3 && <form onSubmit={submitPurchase} className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5"><Label htmlFor="purchaseVendor">Vendor</Label><select id="purchaseVendor" value={purchaseVendorId} onChange={(event) => setPurchaseVendorId(event.target.value)} className="h-11 w-full rounded-md border border-input bg-white px-3 text-sm" required><option value="">Select vendor</option>{vendors.filter((vendor) => vendor.status !== 'inactive').map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></div>
+                <div className="space-y-1.5"><Label htmlFor="purchaseReference">Invoice / reference</Label><Input id="purchaseReference" value={purchaseReference} onChange={(event) => setPurchaseReference(event.target.value)} placeholder="Invoice number" className="h-11" /></div>
+                <div className="space-y-1.5"><Label htmlFor="purchaseNotes">Notes</Label><Input id="purchaseNotes" value={purchaseNotes} onChange={(event) => setPurchaseNotes(event.target.value)} placeholder="Optional notes" className="h-11" /></div>
+              </div>
+              {vendors.length === 0 && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">Add a vendor in the Vendors section before receiving stock so purchases can be tracked.</p>}
+              <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+                <div className="flex items-center justify-between text-sm text-gray-600"><span>{purchaseLines.length} SKU line{purchaseLines.length === 1 ? '' : 's'} · {purchaseUnitCount} unit{purchaseUnitCount === 1 ? '' : 's'}</span><span className="tabular-nums">{money(purchaseTotalCost)}</span></div>
+                <div className="mt-3 flex items-center justify-between border-t border-gray-200 pt-3 text-base font-bold text-gray-900"><span>Receipt cost</span><span className="tabular-nums">{money(purchaseTotalCost)}</span></div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <Button type="button" variant="outline" onClick={() => setPurchaseStep(2)} className="h-11"><ArrowLeft className="mr-2 h-4 w-4" />Back to review</Button>
+                <Button type="submit" disabled={busy || vendors.length === 0} className="h-11 bg-black text-white hover:bg-gray-800"><Truck className="mr-2 h-4 w-4" />{busy ? 'Receiving purchase...' : 'Receive purchase'}</Button>
+              </div>
+            </form>}
+          </div>
         </section>
 
         <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
@@ -957,52 +1189,56 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
         </section>
       </div>}
 
-      {isManager && activeTab === 'staff' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
-        <div className="mb-4"><h2 className="text-lg font-bold text-gray-900">Staff access</h2><p className="mt-1 text-sm text-gray-500">Accounts must sign up or log in once before you can assign a role.</p></div>
-        <form onSubmit={assignStaffRole} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px_auto] sm:items-end">
-          <div className="space-y-1"><Label htmlFor="staffEmail">Staff account email</Label><Input id="staffEmail" type="email" value={staffEmail} onChange={(event) => setStaffEmail(event.target.value)} placeholder="attendant@example.com" required /></div>
-          <div className="space-y-1"><Label htmlFor="staffRole">Role</Label><select id="staffRole" value={staffRole} onChange={(event) => { setStaffRole(event.target.value as typeof staffRole); if (event.target.value === 'customer') setStaffCanSell(false); }} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="attendant">Store attendant</option><option value="manager">Manager</option><option value="customer">Remove staff access</option></select></div>
-          <Button type="submit" disabled={busy} className="h-10 bg-black text-white hover:bg-gray-800">Update access</Button>
-          <label className={`flex items-center gap-2 text-sm sm:col-span-3 ${staffRole === 'customer' ? 'cursor-not-allowed text-gray-400' : 'cursor-pointer text-gray-700'}`}><input type="checkbox" className="h-4 w-4 accent-black" disabled={staffRole === 'customer'} checked={staffRole !== 'customer' && staffCanSell} onChange={(event) => setStaffCanSell(event.target.checked)} /><Banknote className="h-4 w-4" /><span>Can make sales at the POS</span></label>
-        </form>
-        <div className="mt-6 border-t border-gray-100 pt-5"><h3 className="text-sm font-semibold text-gray-900">Granted staff access</h3>{staffRows.length === 0 ? <p className="py-4 text-sm text-gray-500">No staff accounts have access yet.</p> : <div className="mt-2 divide-y divide-gray-100">{staffRows.map((staff) => <div key={staff.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="break-all text-sm font-medium text-gray-900">{staff.email || staff.id}</p><p className="mt-0.5 text-xs capitalize text-gray-500">{staff.role || 'staff'}{staff.canSell ? ' · POS enabled' : ''}</p></div><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revokeStaff(staff)}>Revoke access</Button></div>)}</div>}</div>
-      </section>}
+{
+  isManager && activeTab === 'staff' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
+    <div className="mb-4"><h2 className="text-lg font-bold text-gray-900">Staff access</h2><p className="mt-1 text-sm text-gray-500">Accounts must sign up or log in once before you can assign a role.</p></div>
+    <form onSubmit={assignStaffRole} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px_auto] sm:items-end">
+      <div className="space-y-1"><Label htmlFor="staffEmail">Staff account email</Label><Input id="staffEmail" type="email" value={staffEmail} onChange={(event) => setStaffEmail(event.target.value)} placeholder="attendant@example.com" required /></div>
+      <div className="space-y-1"><Label htmlFor="staffRole">Role</Label><select id="staffRole" value={staffRole} onChange={(event) => { setStaffRole(event.target.value as typeof staffRole); if (event.target.value === 'customer') setStaffCanSell(false); }} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="attendant">Store attendant</option><option value="manager">Manager</option><option value="customer">Remove staff access</option></select></div>
+      <Button type="submit" disabled={busy} className="h-10 bg-black text-white hover:bg-gray-800">Update access</Button>
+      <label className={`flex items-center gap-2 text-sm sm:col-span-3 ${staffRole === 'customer' ? 'cursor-not-allowed text-gray-400' : 'cursor-pointer text-gray-700'}`}><input type="checkbox" className="h-4 w-4 accent-black" disabled={staffRole === 'customer'} checked={staffRole !== 'customer' && staffCanSell} onChange={(event) => setStaffCanSell(event.target.checked)} /><Banknote className="h-4 w-4" /><span>Can make sales at the POS</span></label>
+    </form>
+    <div className="mt-6 border-t border-gray-100 pt-5"><h3 className="text-sm font-semibold text-gray-900">Granted staff access</h3>{staffRows.length === 0 ? <p className="py-4 text-sm text-gray-500">No staff accounts have access yet.</p> : <div className="mt-2 divide-y divide-gray-100">{staffRows.map((staff) => <div key={staff.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="break-all text-sm font-medium text-gray-900">{staff.email || staff.id}</p><p className="mt-0.5 text-xs capitalize text-gray-500">{staff.role || 'staff'}{staff.canSell ? ' · POS enabled' : ''}</p></div><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revokeStaff(staff)}>Revoke access</Button></div>)}</div>}</div>
+  </section>
+}
 
-      {isManager && activeTab === 'vendors' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-          <div><h2 className="text-lg font-bold text-gray-900">Vendors</h2><p className="mt-1 text-sm text-gray-500">Suppliers you buy stock from. Every purchase receipt is attributed to one vendor.</p></div>
-          <Button type="button" onClick={() => openVendorDialog(null)} className="bg-black text-white hover:bg-gray-800"><Store className="mr-2 h-4 w-4" />Add vendor</Button>
-        </div>
-        {vendors.length === 0 ? <p className="rounded-lg border border-dashed border-gray-300 px-4 py-10 text-center text-sm text-gray-500">No vendors yet. Add one to start tracking purchases.</p> : (
-          <div className="divide-y divide-gray-100">
-            {vendors.map((vendor) => {
-              const stats = vendorStats.get(vendor.id);
-              const vendorPurchases = recentPurchases.filter((purchase) => purchase.vendorId === vendor.id || (!purchase.vendorId && String(purchase.vendorName || purchase.supplier || '').trim().toLowerCase() === vendor.name.trim().toLowerCase()));
-              return <article key={vendor.id} className="py-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-semibold text-gray-900">{vendor.name}{vendor.status === 'inactive' && <span className="ml-2 rounded-full border border-gray-200 bg-gray-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-gray-500">Inactive</span>}</p>
-                    <p className="mt-1 text-xs text-gray-500">{[vendor.contactName, vendor.phone, vendor.email].filter(Boolean).join(' · ') || 'No contact details'}</p>
-                    {vendor.address && <p className="mt-1 text-xs text-gray-500">{vendor.address}</p>}
-                  </div>
-                  <div className="flex gap-2">
-                    <Button type="button" size="sm" variant="outline" onClick={() => void toggleVendorStatus(vendor)} className="border-gray-200 text-gray-700">{vendor.status === 'inactive' ? 'Activate' : 'Deactivate'}</Button>
-                    <Button type="button" size="icon" variant="outline" aria-label={`Edit ${vendor.name}`} onClick={() => openVendorDialog(vendor)} className="border-gray-200 text-gray-600 hover:text-black"><Pencil className="h-4 w-4" /></Button>
-                    <Button type="button" size="icon" variant="outline" aria-label={`Delete ${vendor.name}`} onClick={() => void deleteVendor(vendor)} className="border-gray-200 text-red-500 hover:bg-red-500 hover:text-white hover:border-red-500"><Trash2 className="h-4 w-4" /></Button>
-                  </div>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-600">
-                  <span><strong className="font-semibold text-gray-900">{stats ? money(stats.totalCost) : money(0)}</strong> purchased</span>
-                  <span><strong className="font-semibold text-gray-900">{stats?.receipts || 0}</strong> receipts</span>
-                  <span><strong className="font-semibold text-gray-900">{stats?.units || 0}</strong> units</span>
-                  <span>Last purchase {stats?.lastReceivedAt ? dateValue(stats.lastReceivedAt).toLocaleDateString() : '—'}</span>
-                </div>
-                {vendorPurchases.length > 0 && <div className="mt-3 space-y-1 border-l-2 border-gray-100 pl-3">{vendorPurchases.slice(0, 4).map((purchase) => <p key={purchase.id} className="text-xs text-gray-500"><span className="font-medium text-gray-700">{dateValue(purchase.receivedAt).toLocaleDateString()}</span> · {money(purchase.totalCost)}{purchase.reference ? ` · ${purchase.reference}` : ''}</p>)}{vendorPurchases.length > 4 && <p className="text-xs text-gray-400">+{vendorPurchases.length - 4} more receipts</p>}</div>}
-              </article>;
-            })}
-          </div>
-        )}
-      </section>}
+{
+  isManager && activeTab === 'vendors' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div><h2 className="text-lg font-bold text-gray-900">Vendors</h2><p className="mt-1 text-sm text-gray-500">Suppliers you buy stock from. Every purchase receipt is attributed to one vendor.</p></div>
+      <Button type="button" onClick={() => openVendorDialog(null)} className="bg-black text-white hover:bg-gray-800"><Store className="mr-2 h-4 w-4" />Add vendor</Button>
+    </div>
+    {vendors.length === 0 ? <p className="rounded-lg border border-dashed border-gray-300 px-4 py-10 text-center text-sm text-gray-500">No vendors yet. Add one to start tracking purchases.</p> : (
+      <div className="divide-y divide-gray-100">
+        {vendors.map((vendor) => {
+          const stats = vendorStats.get(vendor.id);
+          const vendorPurchases = recentPurchases.filter((purchase) => purchase.vendorId === vendor.id || (!purchase.vendorId && String(purchase.vendorName || purchase.supplier || '').trim().toLowerCase() === vendor.name.trim().toLowerCase()));
+          return <article key={vendor.id} className="py-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-semibold text-gray-900">{vendor.name}{vendor.status === 'inactive' && <span className="ml-2 rounded-full border border-gray-200 bg-gray-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-gray-500">Inactive</span>}</p>
+                <p className="mt-1 text-xs text-gray-500">{[vendor.contactName, vendor.phone, vendor.email].filter(Boolean).join(' · ') || 'No contact details'}</p>
+                {vendor.address && <p className="mt-1 text-xs text-gray-500">{vendor.address}</p>}
+              </div>
+              <div className="flex gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => void toggleVendorStatus(vendor)} className="border-gray-200 text-gray-700">{vendor.status === 'inactive' ? 'Activate' : 'Deactivate'}</Button>
+                <Button type="button" size="icon" variant="outline" aria-label={`Edit ${vendor.name}`} onClick={() => openVendorDialog(vendor)} className="border-gray-200 text-gray-600 hover:text-black"><Pencil className="h-4 w-4" /></Button>
+                <Button type="button" size="icon" variant="outline" aria-label={`Delete ${vendor.name}`} onClick={() => void deleteVendor(vendor)} className="border-gray-200 text-red-500 hover:bg-red-500 hover:text-white hover:border-red-500"><Trash2 className="h-4 w-4" /></Button>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-600">
+              <span><strong className="font-semibold text-gray-900">{stats ? money(stats.totalCost) : money(0)}</strong> purchased</span>
+              <span><strong className="font-semibold text-gray-900">{stats?.receipts || 0}</strong> receipts</span>
+              <span><strong className="font-semibold text-gray-900">{stats?.units || 0}</strong> units</span>
+              <span>Last purchase {stats?.lastReceivedAt ? dateValue(stats.lastReceivedAt).toLocaleDateString() : '—'}</span>
+            </div>
+            {vendorPurchases.length > 0 && <div className="mt-3 space-y-1 border-l-2 border-gray-100 pl-3">{vendorPurchases.slice(0, 4).map((purchase) => <p key={purchase.id} className="text-xs text-gray-500"><span className="font-medium text-gray-700">{dateValue(purchase.receivedAt).toLocaleDateString()}</span> · {money(purchase.totalCost)}{purchase.reference ? ` · ${purchase.reference}` : ''}</p>)}{vendorPurchases.length > 4 && <p className="text-xs text-gray-400">+{vendorPurchases.length - 4} more receipts</p>}</div>}
+          </article>;
+        })}
+      </div>
+    )}
+  </section>
+}
 
       <Dialog open={vendorDialogOpen} onOpenChange={setVendorDialogOpen}>
         <DialogContent className="sm:max-w-lg">
@@ -1102,26 +1338,89 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
         </DialogContent>
       </Dialog>
 
-      {isManager && activeTab === 'sales' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-bold text-gray-900">Sales ledger</h2><p className="mt-1 text-sm text-gray-500">Completed sales are listed here; returns remain visible for an audit trail.</p></div><div className="flex flex-wrap items-end gap-2">{renderDateRangeFilter('sales')}<Button type="button" variant="outline" onClick={exportSales} className="self-end"><Download className="mr-2 h-4 w-4" />Export CSV</Button></div></div>
-        <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Net sales revenue</p><p className="mt-2 text-2xl font-extrabold text-gray-900">{money(dashboardRevenue)}</p><p className="mt-1 text-xs text-gray-500">{dashboardSales.length} sales in selected period</p></div>
-          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Cost of goods sold</p><p className="mt-2 text-2xl font-extrabold text-gray-900">{money(dashboardCost)}</p><p className="mt-1 text-xs text-gray-500">From recorded purchase costs</p></div>
-          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Gross profit</p><p className={`mt-2 text-2xl font-extrabold ${dashboardGrossProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{money(dashboardGrossProfit)}</p></div>
-          <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Payment mix</p>{tenderBreakdown.length === 0 ? <p className="mt-2 text-sm text-gray-500">No completed sales.</p> : <div className="mt-2 space-y-1">{tenderBreakdown.map(([label, entry]) => <div key={label} className="flex items-center justify-between gap-3 text-xs"><span className="truncate text-gray-600">{label}</span><span className="shrink-0 font-semibold text-gray-900">{money(entry.total)}</span></div>)}</div>}</div>
-        </div>
-        {filteredSales.length === 0 ? <p className="py-6 text-sm text-gray-500">No sales match this date range.</p> : <div className="max-h-[560px] overflow-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="sticky top-0 bg-white"><tr className="border-b text-xs uppercase text-gray-500"><th className="py-3 pr-4">Sale</th><th className="py-3 pr-4">Date</th><th className="py-3 pr-4">Source / payment</th><th className="py-3 pr-4 text-right">Total</th><th className="py-3 pr-4 text-right">Cost</th><th className="py-3 pr-4 text-right">Margin</th><th className="py-3 pr-2">Status</th><th className="py-3 text-right">Actions</th></tr></thead><tbody className="divide-y divide-gray-100">{filteredSales.map((sale) => {
-          const tenderLabel = describeTender(sale.paymentMethod, findBankAccount(bankAccounts, sale.paymentAccountId));
-          const hasCost = sale.costTotal !== undefined && sale.costTotal !== null;
-          const marginValue = Number(sale.margin ?? (Number(sale.total || 0) - Number(sale.costTotal || 0)));
-          const returnable = sale.status === 'completed' || sale.status === 'partially_returned';
-          return <tr key={sale.id}><td className="py-3 pr-4"><div className="font-medium">#{sale.id.slice(-8).toUpperCase()}</div>{sale.customerName && <div className="mt-1 text-xs text-gray-500">{sale.customerName}</div>}</td><td className="py-3 pr-4 text-gray-600">{dateValue(sale.createdAt).toLocaleString()}</td><td className="py-3 pr-4"><div className="text-gray-700">{sale.source === 'manual' ? 'Walk-in' : 'Online'}</div><div className="mt-0.5 text-xs text-gray-500">{sale.paymentAccountName || tenderLabel}</div></td><td className="py-3 pr-4 text-right font-semibold tabular-nums">{money(sale.total)}</td><td className="py-3 pr-4 text-right tabular-nums text-gray-600">{hasCost ? money(sale.costTotal) : <span className="text-gray-400">—</span>}</td><td className="py-3 pr-4 text-right">{hasCost ? <div className={marginValue >= 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-red-600'}>{money(marginValue)}</div> : <span className="text-gray-400">—</span>}</td><td className="py-3 pr-2"><span className={sale.status === 'completed' ? 'text-emerald-700' : 'text-amber-700'}>{sale.status === 'completed' ? 'Completed' : sale.status === 'partially_returned' ? 'Partial return' : sale.status === 'returned' ? 'Returned' : sale.status}</span></td><td className="py-3 text-right"><div className="flex justify-end gap-2"><Button type="button" size="sm" variant="outline" onClick={() => setRecordDialog({ kind: 'sale', record: sale })}><Eye className="h-4 w-4" /><span className="sr-only">View sale</span></Button>{returnable && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleReverseSale(sale)}><RotateCcw className="mr-2 h-3.5 w-3.5" />Return</Button>}</div></td></tr>;
-        })}</tbody></table></div>}
-        <section className="mt-7 border-t border-gray-100 pt-5">
-          <div className="mb-3"><h3 className="font-bold text-gray-900">Return audit</h3><p className="mt-1 text-xs text-gray-500">Returns recorded during the selected date range, including the staff member who processed each one.</p></div>
-          {filteredReturns.length === 0 ? <p className="py-4 text-sm text-gray-500">No returns match this date range.</p> : <div className="divide-y divide-gray-100">{filteredReturns.map((entry) => <article key={entry.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"><div><p className="font-medium text-gray-900">Sale #{String(entry.saleId || '').slice(-8).toUpperCase()} · {money(entry.total)}</p><p className="mt-1 text-xs text-gray-600">{dateValue(entry.createdAt).toLocaleString()} · Recorded by {staffNameFor(entry.returnedBy, entry.returnedByName)}</p><p className="mt-1 text-xs text-gray-500">{entry.reason || 'No reason recorded'}</p></div></article>)}</div>}
-        </section>
-      </section>}
+{
+  isManager && activeTab === 'reports' && <section className="space-y-5" aria-label="Sales by items report">
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div><h2 className="text-lg font-bold text-gray-900">Sales by items</h2><p className="mt-1 text-sm text-gray-500">Units of each product sold during the selected period, net of returns. Use it to spot best sellers and plan stock.</p></div>
+      <Button type="button" variant="outline" onClick={exportItemReport} disabled={reportRows.length === 0}><Download className="mr-2 h-4 w-4" />Export CSV</Button>
     </div>
+
+    <div className="rounded-xl border border-gray-200 bg-white p-4 sm:p-5">
+      <div className="flex flex-wrap items-end gap-3">
+        {renderDateRangeFilter('report')}
+        <div className="space-y-1"><Label htmlFor="reportSource" className="text-xs text-gray-500">Sale channel</Label><select id="reportSource" value={reportSource} onChange={(event) => setReportSource(event.target.value as 'all' | 'manual' | 'online_order')} className="h-10 min-w-40 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-800 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black"><option value="all">All sales</option><option value="manual">Walk-in (POS)</option><option value="online_order">Online orders</option></select></div>
+        <div className="space-y-1"><Label htmlFor="reportCategory" className="text-xs text-gray-500">Category</Label><select id="reportCategory" value={reportCategory} onChange={(event) => setReportCategory(event.target.value)} className="h-10 min-w-40 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-800 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black"><option value="all">All categories</option>{reportCategories.map((category) => <option key={category} value={category}>{category}</option>)}</select></div>
+        <div className="space-y-1"><Label htmlFor="reportSort" className="text-xs text-gray-500">Sort by</Label><select id="reportSort" value={reportSort} onChange={(event) => setReportSort(event.target.value as 'units' | 'revenue' | 'margin' | 'name')} className="h-10 min-w-40 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-800 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black"><option value="units">Units sold</option><option value="revenue">Revenue</option><option value="margin">Gross profit</option><option value="name">Product name</option></select></div>
+        <div className="space-y-1"><Label htmlFor="reportSearch" className="text-xs text-gray-500">Search</Label><Input id="reportSearch" value={reportSearch} onChange={(event) => setReportSearch(event.target.value)} placeholder="Product or category" className="w-52" /></div>
+      </div>
+    </div>
+
+    {reportRows.length === 0 ? <p className="rounded-xl border border-dashed border-gray-300 bg-white px-6 py-12 text-center text-sm text-gray-500">No items sold in this period for the chosen filters.</p> : (
+      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+        <div className="max-h-[620px] overflow-auto">
+          <table className="w-full min-w-[880px] text-left text-sm">
+            <thead className="sticky top-0 bg-white">
+              <tr className="border-b text-xs uppercase text-gray-500">
+                <th className="py-3 pl-5 pr-4">Product</th>
+                <th className="py-3 pr-4 text-right">Units sold</th>
+                <th className="py-3 pr-4 text-right">Revenue</th>
+                <th className="py-3 pr-4 text-right">Cost</th>
+                <th className="py-3 pr-4 text-right">Gross profit</th>
+                <th className="py-3 pr-4 text-right">In stock</th>
+                <th className="py-3 pr-5 text-right">Last sold</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {reportRows.map((row) => (
+                <tr key={row.productId} className="align-top">
+                  <td className="py-3 pl-5 pr-4">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-gray-100 bg-gray-50">{row.imageUrl ? <img src={row.imageUrl} alt="" className="h-full w-full object-cover" /> : <Box className="h-4 w-4 text-gray-300" />}</div>
+                      <div className="min-w-0">
+                        <p className="font-medium text-gray-900">{row.name}</p>
+                        <p className="text-xs text-gray-500">{row.category || 'Uncategorised'} · {row.salesCount} {row.salesCount === 1 ? 'sale' : 'sales'}{row.unitsReturned ? ` · ${row.unitsReturned} returned` : ''}</p>
+                        {row.variants.length > 0 && <p className="mt-1 text-xs text-gray-500">{row.variants.map((variant) => `${variant.label} ×${variant.units}`).join(' · ')}</p>}
+                      </div>
+                    </div>
+                  </td>
+                  <td className="py-3 pr-4 text-right"><span className="font-semibold tabular-nums text-gray-900">{row.unitsSold.toLocaleString()}</span></td>
+                  <td className="py-3 pr-4 text-right tabular-nums text-gray-700">{money(row.revenue)}</td>
+                  <td className="py-3 pr-4 text-right tabular-nums text-gray-500">{row.cost > 0 ? money(row.cost) : <span className="text-gray-400">—</span>}</td>
+                  <td className="py-3 pr-4 text-right"><span className={`font-semibold tabular-nums ${row.margin >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{money(row.margin)}</span></td>
+                  <td className="py-3 pr-4 text-right tabular-nums"><span className={row.currentStock <= 0 ? 'font-semibold text-red-600' : row.currentStock <= 5 ? 'font-semibold text-amber-700' : 'text-gray-700'}>{row.currentStock.toLocaleString()}</span></td>
+                  <td className="py-3 pr-5 text-right text-xs text-gray-500">{row.lastSoldAt ? new Date(row.lastSoldAt).toLocaleDateString() : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    )}
+  </section>
+}
+
+{
+  isManager && activeTab === 'sales' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-bold text-gray-900">Sales ledger</h2><p className="mt-1 text-sm text-gray-500">Completed sales are listed here; returns remain visible for an audit trail.</p></div><div className="flex flex-wrap items-end gap-2">{renderDateRangeFilter('sales')}<Button type="button" variant="outline" onClick={exportSales} className="self-end"><Download className="mr-2 h-4 w-4" />Export CSV</Button></div></div>
+    <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Net sales revenue</p><p className="mt-2 text-2xl font-extrabold text-gray-900">{money(dashboardRevenue)}</p><p className="mt-1 text-xs text-gray-500">{dashboardSales.length} sales in selected period</p></div>
+      <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Cost of goods sold</p><p className="mt-2 text-2xl font-extrabold text-gray-900">{money(dashboardCost)}</p><p className="mt-1 text-xs text-gray-500">From recorded purchase costs</p></div>
+      <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Gross profit</p><p className={`mt-2 text-2xl font-extrabold ${dashboardGrossProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{money(dashboardGrossProfit)}</p></div>
+      <div className="rounded-lg border border-gray-200 p-4"><p className="text-xs font-semibold uppercase text-gray-500">Payment mix</p>{tenderBreakdown.length === 0 ? <p className="mt-2 text-sm text-gray-500">No completed sales.</p> : <div className="mt-2 space-y-1">{tenderBreakdown.map(([label, entry]) => <div key={label} className="flex items-center justify-between gap-3 text-xs"><span className="truncate text-gray-600">{label}</span><span className="shrink-0 font-semibold text-gray-900">{money(entry.total)}</span></div>)}</div>}</div>
+    </div>
+    {filteredSales.length === 0 ? <p className="py-6 text-sm text-gray-500">No sales match this date range.</p> : <div className="max-h-[560px] overflow-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="sticky top-0 bg-white"><tr className="border-b text-xs uppercase text-gray-500"><th className="py-3 pr-4">Sale</th><th className="py-3 pr-4">Date</th><th className="py-3 pr-4">Source / payment</th><th className="py-3 pr-4 text-right">Total</th><th className="py-3 pr-4 text-right">Cost</th><th className="py-3 pr-4 text-right">Margin</th><th className="py-3 pr-2">Status</th><th className="py-3 text-right">Actions</th></tr></thead><tbody className="divide-y divide-gray-100">{filteredSales.map((sale) => {
+      const tenderLabel = describeTender(sale.paymentMethod, findBankAccount(bankAccounts, sale.paymentAccountId));
+      const hasCost = sale.costTotal !== undefined && sale.costTotal !== null;
+      const marginValue = Number(sale.margin ?? (Number(sale.total || 0) - Number(sale.costTotal || 0)));
+      const returnable = sale.status === 'completed' || sale.status === 'partially_returned';
+      return <tr key={sale.id}><td className="py-3 pr-4"><div className="font-medium">#{sale.id.slice(-8).toUpperCase()}</div>{sale.customerName && <div className="mt-1 text-xs text-gray-500">{sale.customerName}</div>}</td><td className="py-3 pr-4 text-gray-600">{dateValue(sale.createdAt).toLocaleString()}</td><td className="py-3 pr-4"><div className="text-gray-700">{sale.source === 'manual' ? 'Walk-in' : 'Online'}</div><div className="mt-0.5 text-xs text-gray-500">{sale.paymentAccountName || tenderLabel}</div></td><td className="py-3 pr-4 text-right font-semibold tabular-nums">{money(sale.total)}</td><td className="py-3 pr-4 text-right tabular-nums text-gray-600">{hasCost ? money(sale.costTotal) : <span className="text-gray-400">—</span>}</td><td className="py-3 pr-4 text-right">{hasCost ? <div className={marginValue >= 0 ? 'font-semibold text-emerald-700' : 'font-semibold text-red-600'}>{money(marginValue)}</div> : <span className="text-gray-400">—</span>}</td><td className="py-3 pr-2"><span className={sale.status === 'completed' ? 'text-emerald-700' : 'text-amber-700'}>{sale.status === 'completed' ? 'Completed' : sale.status === 'partially_returned' ? 'Partial return' : sale.status === 'returned' ? 'Returned' : sale.status}</span></td><td className="py-3 text-right"><div className="flex justify-end gap-2"><Button type="button" size="sm" variant="outline" onClick={() => setRecordDialog({ kind: 'sale', record: sale })}><Eye className="h-4 w-4" /><span className="sr-only">View sale</span></Button>{returnable && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void handleReverseSale(sale)}><RotateCcw className="mr-2 h-3.5 w-3.5" />Return</Button>}</div></td></tr>;
+    })}</tbody></table></div>}
+    <section className="mt-7 border-t border-gray-100 pt-5">
+      <div className="mb-3"><h3 className="font-bold text-gray-900">Return audit</h3><p className="mt-1 text-xs text-gray-500">Returns recorded during the selected date range, including the staff member who processed each one.</p></div>
+      {filteredReturns.length === 0 ? <p className="py-4 text-sm text-gray-500">No returns match this date range.</p> : <div className="divide-y divide-gray-100">{filteredReturns.map((entry) => <article key={entry.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"><div><p className="font-medium text-gray-900">Sale #{String(entry.saleId || '').slice(-8).toUpperCase()} · {money(entry.total)}</p><p className="mt-1 text-xs text-gray-600">{dateValue(entry.createdAt).toLocaleString()} · Recorded by {staffNameFor(entry.returnedBy, entry.returnedByName)}</p><p className="mt-1 text-xs text-gray-500">{entry.reason || 'No reason recorded'}</p></div></article>)}</div>}
+    </section>
+  </section>
+}
+    </div >
   );
 };

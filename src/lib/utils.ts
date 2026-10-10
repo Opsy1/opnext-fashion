@@ -9,6 +9,14 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/**
+ * Short human-friendly reference for an order or record, e.g. "G7H8I9J0".
+ * The app displays this as "Order #G7H8I9J0"; WhatsApp messages reference the
+ * same value so staff can match them to the order on the website.
+ */
+export const getOrderReference = (id: string | undefined | null): string =>
+  String(id || '').slice(-8).toUpperCase();
+
 export const getImageViewerPath = (product: Product, imageUrl?: string): string => {
   if (!product?.id) return '';
   

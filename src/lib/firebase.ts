@@ -4,23 +4,47 @@ import { getFirestore, doc, initializeFirestore, setDoc } from 'firebase/firesto
 import { getStorage } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
 
-// TODO: Replace this with your actual Firebase configuration
-// You can find this in your Firebase Console under Project Settings > General
 const firebaseConfig = {
-  apiKey: "AIzaSyArZiZe-m75H8GOOPwtc_v9VOBXAneddKU",
-  authDomain: "opnext-fashion.firebaseapp.com",
-  projectId: "opnext-fashion",
-  storageBucket: "opnext-fashion.firebasestorage.app",
-  messagingSenderId: "315175239694",
-  appId: "1:315175239694:web:772c05f766bb35e239fc5f"
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
-const app = initializeApp(firebaseConfig);
+const missingFirebaseConfig = Object.entries(firebaseConfig)
+  .filter(([, value]) => !value)
+  .map(([key]) => key);
+if (missingFirebaseConfig.length) {
+  throw new Error(`Missing Firebase configuration: ${missingFirebaseConfig.join(', ')}`);
+}
+
+const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID;
+
+export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = initializeFirestore(app, {
-  experimentalForceLongPolling: true,
-});
-export const storage = getStorage(app);
+export const db = initializeFirestore(
+  app,
+  {
+    experimentalForceLongPolling: true,
+  },
+  databaseId && databaseId !== '(default)' ? databaseId : '(default)'
+);
+export const storage = getStorage(
+  app,
+  import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ? import.meta.env.VITE_FIREBASE_STORAGE_BUCKET : undefined
+);
+
+/**
+ * Top-level folder used as a namespace for all uploaded files.
+ * "demo"  → development / staging  (VITE_STORAGE_PATH_PREFIX=demo)
+ * "live"  → production             (VITE_STORAGE_PATH_PREFIX=live)
+ * Falls back to "demo" so an unconfigured build never writes into the live folder.
+ */
+export const storagePathPrefix: string =
+  (import.meta.env.VITE_STORAGE_PATH_PREFIX as string | undefined)?.trim() || 'demo';
+
 export const functions = getFunctions(app);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -38,7 +62,7 @@ export const signUpWithEmail = async (email: string, password: string, fullName?
   try {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
     const user = userCredential.user;
-    
+
     // Create user document in Firestore with phone number
     await setDoc(doc(db, 'users', user.uid), {
       uid: user.uid,

@@ -12,10 +12,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { toast } from 'sonner';
 
 const heroImages = [
-  "https://images.unsplash.com/photo-1593030761757-71fae45fa0e7?q=80&w=2671&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1490114538077-0a7f8cb49891?q=80&w=2670&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1603252109303-2751441dd157?q=80&w=2670&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1441984904996-e0b6ba687e04?q=80&w=2670&auto=format&fit=crop"
+  "https://images.unsplash.com/photo-1594938298603-c8148c4dae35?auto=format&fit=crop&w=2000&q=80",
+  "https://images.unsplash.com/photo-1593030761757-71fae45fa0e7?auto=format&fit=crop&w=2000&q=80",
+  "https://images.unsplash.com/photo-1603252109303-2751441dd157?auto=format&fit=crop&w=2000&q=80",
+  "https://images.unsplash.com/photo-1507679799987-c73779587ccf?auto=format&fit=crop&w=2000&q=80"
 ];
 
 export const Home = () => {
@@ -53,7 +53,7 @@ export const Home = () => {
     const distance = touchStart - touchEnd;
     const isLeftSwipe = distance > 50;
     const isRightSwipe = distance < -50;
-    
+
     if (isLeftSwipe) nextImage();
     if (isRightSwipe) prevImage();
   };
@@ -83,11 +83,11 @@ export const Home = () => {
       } catch (error: any) {
         console.error("Error fetching products:", error);
         if (error?.code === 'permission-denied' || (error instanceof Error && error.message.includes('Missing or insufficient permissions'))) {
-           toast.error("Firebase Rules Error: You don't have permission to read products. Update your Firestore Rules to allow read access.", { duration: 8000 });
+          toast.error("Firebase Rules Error: You don't have permission to read products. Update your Firestore Rules to allow read access.", { duration: 8000 });
         } else if (error instanceof Error && error.message.includes('the client is offline')) {
-           toast.error("Firebase connection is offline. Reconnecting...");
+          toast.error("Firebase connection is offline. Reconnecting...");
         } else {
-           toast.error(`Failed to load products: ${error?.message || 'Check console'}`);
+          toast.error(`Failed to load products: ${error?.message || 'Check console'}`);
         }
         // Fallback to empty array if Firebase is not configured or fails
         setProducts([]);
@@ -102,22 +102,22 @@ export const Home = () => {
   return (
     <div className="flex-1 bg-white">
       {/* Hero Section */}
-      <div 
+      <div
         className="relative overflow-hidden bg-gray-50 h-[85vh] min-h-[600px] flex items-center group"
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
       >
         <div className="absolute inset-0 z-0">
-          <div 
+          <div
             className="flex w-full h-full transition-transform duration-1000 ease-in-out"
             style={{ transform: `translateX(-${currentImageIndex * 100}%)` }}
           >
             {heroImages.map((src, index) => (
               <div key={index} className="w-full h-full flex-shrink-0 relative">
-                <img 
-                  src={src} 
-                  alt={`Hero background ${index + 1}`} 
+                <img
+                  src={src}
+                  alt={`Clothing collection ${index + 1}`}
                   className="w-full h-full object-cover object-center opacity-[0.85]"
                 />
               </div>
@@ -127,13 +127,13 @@ export const Home = () => {
         </div>
 
         {/* Carousel Controls */}
-        <button 
+        <button
           onClick={prevImage}
           className="absolute left-4 top-1/2 -translate-y-1/2 z-20 bg-white/50 hover:bg-white p-2 rounded-full shadow-md backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-all duration-300 md:block hidden"
         >
           <ChevronLeft className="w-6 h-6 text-gray-800" />
         </button>
-        <button 
+        <button
           onClick={nextImage}
           className="absolute right-4 top-1/2 -translate-y-1/2 z-20 bg-white/50 hover:bg-white p-2 rounded-full shadow-md backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-all duration-300 md:block hidden"
         >
@@ -146,13 +146,12 @@ export const Home = () => {
             <button
               key={index}
               onClick={() => setCurrentImageIndex(index)}
-              className={`w-2 h-2 rounded-full transition-all duration-300 ${
-                index === currentImageIndex ? 'w-6 bg-black' : 'bg-gray-400 hover:bg-gray-600'
-              }`}
+              className={`w-2 h-2 rounded-full transition-all duration-300 ${index === currentImageIndex ? 'w-6 bg-black' : 'bg-gray-400 hover:bg-gray-600'
+                }`}
             />
           ))}
         </div>
-        
+
         <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 w-full">
           <div className="max-w-2xl space-y-8">
             <div className="inline-flex items-center rounded-full border border-gray-200 bg-white/60 backdrop-blur-md px-4 py-2 text-sm font-medium text-gray-900 shadow-sm">
@@ -160,7 +159,7 @@ export const Home = () => {
               The Opnext edit
             </div>
             <h1 className="text-5xl md:text-7xl lg:text-8xl font-bold tracking-tighter text-gray-900 leading-[1.05]">
-              Elevate your <br/> everyday life.
+              Elevate your <br /> everyday life.
             </h1>
             <p className="text-lg md:text-xl text-gray-700 font-light leading-relaxed max-w-xl">
               Discover our curated collection of premium essentials designed to stand the test of time and enhance your daily routine.
@@ -210,7 +209,7 @@ export const Home = () => {
           </>
         )}
       </div>
-      
+
       {/* About Section */}
       <div id="about" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-24 border-t border-gray-100 mt-20">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-16 items-center">
@@ -234,9 +233,9 @@ export const Home = () => {
             </div>
           </div>
           <div className="relative h-[500px] rounded-3xl overflow-hidden shadow-2xl">
-            <img 
-              src="https://images.unsplash.com/photo-1551488831-00ddcb6c6bd3?q=80&w=2670&auto=format&fit=crop" 
-              alt="Menswear clothing rack with suits, jackets, and shirts" 
+            <img
+              src="https://images.unsplash.com/photo-1551488831-00ddcb6c6bd3?auto=format&fit=crop&w=2000&q=80"
+              alt="Menswear clothing rack with suits, jackets, and shirts"
               className="absolute inset-0 w-full h-full object-cover object-center"
             />
           </div>

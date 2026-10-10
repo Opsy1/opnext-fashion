@@ -4,6 +4,7 @@ import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { Package, Loader2, ArrowLeft, Copy, Check, MessageCircle, Clock3, CreditCard, Truck } from 'lucide-react';
 import { Button } from '../components/ui/button';
+import { getOrderReference } from '../lib/utils';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -63,7 +64,7 @@ export const Orders = () => {
 
   const notifySeller = async (order: any) => {
     const orderLink = `${window.location.origin}/orders/${encodeURIComponent(order.id)}`;
-    const message = `*Payment reported — please confirm*\n\nOrder reference: ${order.id}\nBusiness: ${order.businessName || '—'}\nCustomer: ${order.customerName || user?.displayName || user?.email || 'Customer'}\nAccount paid into: ${order.paymentBankName || '—'} · ${order.paymentAccountNumber || '—'}\nOrder details: ${orderLink}`;
+    const message = `*New order request for confirmation*\n\nOrder reference: #${getOrderReference(order.id)}\nBusiness: ${order.businessName || '—'}\nCustomer: ${order.customerName || user?.displayName || user?.email || 'Customer'}\n${order.transferName ? `Transfer name: ${order.transferName}\n` : ''}Account paid into: ${order.paymentBankName || '—'} · ${order.paymentAccountNumber || '—'}\nOrder details: ${orderLink}`;
     const whatsappUrl = `https://wa.me/2348157332883?text=${encodeURIComponent(message)}`;
     const whatsappWindow = window.open(whatsappUrl, '_blank');
 
@@ -131,9 +132,9 @@ export const Orders = () => {
                 <div className="bg-gray-50/50 px-6 py-4 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-semibold text-gray-900">Order #{order.id.slice(-8).toUpperCase()}</p>
+                      <p className="text-sm font-semibold text-gray-900">Order #{getOrderReference(order.id)}</p>
                       <span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${order.status === 'processing' ? 'bg-blue-50 text-blue-700' : order.status === 'completed' ? 'bg-green-50 text-green-700' : order.status === 'cancelled' || order.status === 'reversed' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>
-                        {order.status === 'processing' ? (order.fulfillmentStatus || 'packing') : order.status || 'pending'}
+                        {order.status === 'processing' ? (order.fulfillmentStatus === 'delivered' ? 'dispatched' : order.fulfillmentStatus || 'packing') : order.status || 'pending'}
                       </span>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
@@ -152,7 +153,7 @@ export const Orders = () => {
                   <div className="grid grid-cols-3 gap-2 text-center text-xs sm:text-sm">
                     <div className={`rounded-xl px-2 py-3 ${order.status === 'cancelled' ? 'bg-gray-50 text-gray-400' : 'bg-emerald-50 text-emerald-800'}`}><Package className="mx-auto mb-1 h-4 w-4" />Order saved</div>
                     <div className={`rounded-xl px-2 py-3 ${order.paymentStatus === 'confirmed' || order.paymentStatus === 'partially_refunded' ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}><CreditCard className="mx-auto mb-1 h-4 w-4" />{order.paymentStatus === 'awaiting_payment' ? 'Payment needed' : order.paymentStatus === 'awaiting_confirmation' ? 'Checking payment' : order.paymentStatus === 'confirmed' || order.paymentStatus === 'partially_refunded' ? 'Payment confirmed' : 'Payment pending'}</div>
-                    <div className={`rounded-xl px-2 py-3 ${order.fulfillmentStatus === 'delivered' || order.status === 'completed' ? 'bg-emerald-50 text-emerald-800' : 'bg-gray-50 text-gray-600'}`}><Truck className="mx-auto mb-1 h-4 w-4" />{order.fulfillmentStatus || (order.status === 'processing' ? 'Packing' : 'Awaiting approval')}</div>
+                    <div className={`rounded-xl px-2 py-3 ${order.fulfillmentStatus === 'dispatched' || order.fulfillmentStatus === 'delivered' || order.status === 'completed' ? 'bg-emerald-50 text-emerald-800' : 'bg-gray-50 text-gray-600'}`}><Truck className="mx-auto mb-1 h-4 w-4" />{order.fulfillmentStatus === 'delivered' ? 'dispatched' : order.fulfillmentStatus || (order.status === 'processing' ? 'Packing' : 'Awaiting approval')}</div>
                   </div>
                 </div>
                 <div className="p-6">

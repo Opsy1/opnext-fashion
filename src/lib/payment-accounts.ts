@@ -45,10 +45,13 @@ export const normalizeBankAccounts = (settings: Partial<StorePaymentSettings> | 
       enabled: account.enabled !== false,
     }));
 
+  // Only fold the pre-multi-bank top-level fields in when no `bankAccounts`
+  // array exists yet. Once an array is present it is the source of truth
+  // (saveBankAccounts mirrors the primary back into these fields), so
+  // re-adding them here would resurrect a deleted account after a refresh.
   const hasLegacy = Boolean(settings?.bankName || settings?.accountNumber || settings?.accountName);
-  const alreadyMigrated = accounts.some((account) => account?.id === LEGACY_BANK_ID);
-  if (hasLegacy && !alreadyMigrated) {
-    cleaned.unshift({
+  if (cleaned.length === 0 && hasLegacy) {
+    cleaned.push({
       id: LEGACY_BANK_ID,
       bankName: String(settings?.bankName || '').trim(),
       accountName: String(settings?.accountName || '').trim(),

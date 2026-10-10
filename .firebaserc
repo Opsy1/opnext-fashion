@@ -1,5 +1,19 @@
 {
   "projects": {
-    "default": "opnext-fashion"
+    "default": "opnext-fashion",
+    "demo": "opnext-fashion",
+    "production": "opnext-fashion"
+  },
+  "targets": {
+    "opnext-fashion": {
+      "hosting": {
+        "production": [
+          "opnext-fashion"
+        ],
+        "demo": [
+          "opnext-fashion-demo"
+        ]
+      }
+    }
   }
 }

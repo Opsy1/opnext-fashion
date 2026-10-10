@@ -8,8 +8,8 @@ import { getVariantLabel } from '../lib/products';
 import { BankAccount, enabledBankAccounts, findBankAccount, normalizeBankAccounts } from '../lib/payment-accounts';
 import { Button } from './ui/button';
 import { Label } from './ui/label';
-import { getImageViewerPath, getProductImageSources } from '../lib/utils';
-import { collection, addDoc, doc, getDoc, updateDoc } from 'firebase/firestore';
+import { getImageViewerPath, getOrderReference, getProductImageSources } from '../lib/utils';
+import { collection, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   Sheet,
@@ -40,6 +40,10 @@ export const CartDrawer = () => {
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [accountCopied, setAccountCopied] = useState(false);
   const [checkoutOrderId, setCheckoutOrderId] = useState<string | null>(null);
+  const [checkoutItemsSubtotal, setCheckoutItemsSubtotal] = useState(0);
+  const [checkoutCustomerName, setCheckoutCustomerName] = useState('');
+  const [checkoutBusinessName, setCheckoutBusinessName] = useState('');
+  const [transferName, setTransferName] = useState('');
   const paymentDetails = findBankAccount(bankAccounts, selectedAccountId) || { bankName: '', accountName: '', accountNumber: '' };
 
   const getMissingVariationNames = (item: CartItem, selectedVariations = item.selectedVariations || []) => {
@@ -91,6 +95,11 @@ export const CartDrawer = () => {
 
   const startCheckout = async () => {
     if (items.length === 0) return;
+    // clearCart() empties the cart once the order is saved, which resets
+    // `total` to 0. Snapshot it first so the payment dialog and the WhatsApp
+    // delivery message keep showing the real items subtotal.
+    const itemsSubtotal = total;
+    setCheckoutItemsSubtotal(itemsSubtotal);
     let latestProducts: Product[];
     try {
       latestProducts = await refreshCartStock();
@@ -147,7 +156,8 @@ export const CartDrawer = () => {
       const customerBusinessName = profile.businessName || '';
       const customerPhoneNumber = profile.phoneNumber || user.phoneNumber || '';
       const selectedAccount = accounts[0];
-      const order = await addDoc(collection(db, 'orders'), {
+      const orderRef = doc(collection(db, 'orders'));
+      await setDoc(orderRef, {
         userId: user.uid,
         email: user.email || '',
         customerName,
@@ -164,9 +174,9 @@ export const CartDrawer = () => {
           variantLabel: item.selectedVariant ? getVariantLabel(item.selectedVariant, item.product.variationAttributes) : null,
           variations: item.selectedVariations || [],
         })),
-        itemSubtotal: total,
+        itemSubtotal: itemsSubtotal,
         shippingFee: null,
-        total,
+        total: itemsSubtotal,
         shippingStatus: 'awaiting_quote',
         paymentMethod: 'bank_transfer',
         paymentAccountId: selectedAccount.id,
@@ -178,7 +188,11 @@ export const CartDrawer = () => {
         createdAt: new Date(),
         status: 'pending',
       });
-      setCheckoutOrderId(order.id);
+      clearCart();
+      setCheckoutOrderId(orderRef.id);
+      setCheckoutCustomerName(customerName);
+      setCheckoutBusinessName(customerBusinessName);
+      setTransferName('');
       setBankAccounts(accounts);
       setSelectedAccountId(accounts[0]?.id || '');
       setAccountCopied(false);
@@ -221,7 +235,7 @@ export const CartDrawer = () => {
 
   const requestShippingQuote = () => {
     if (!checkoutOrderId) return;
-    const message = `Hello, please confirm the delivery fee and delivery options for order ${checkoutOrderId}. The items subtotal is ${NAIRA_SYMBOL}${total.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. I will share my delivery area here.`;
+    const message = `Hello, please confirm the delivery fee and delivery options for order #${getOrderReference(checkoutOrderId)}. The items subtotal is ${NAIRA_SYMBOL}${checkoutItemsSubtotal.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. I will share my delivery area here.`;
     window.open(`https://wa.me/2348157332883?text=${encodeURIComponent(message)}`, '_blank');
   };
 
@@ -230,11 +244,11 @@ export const CartDrawer = () => {
       toast.error('Your order has not been saved yet. Please return to the cart and try again.');
       return;
     }
-    const whatsappWindow = window.open('about:blank', '_blank');
-    if (!whatsappWindow) {
-      toast.error('Allow pop-ups to continue to WhatsApp.');
-      return;
-    }
+    const orderLink = `${window.location.origin}/orders/${encodeURIComponent(checkoutOrderId)}`;
+    const cartText = `*New order request for confirmation*\n\nOrder reference: #${getOrderReference(checkoutOrderId)}\nBusiness: ${checkoutBusinessName || '—'}\nCustomer: ${checkoutCustomerName || user?.displayName || user?.email || 'Customer'}\n${transferName.trim() ? `Transfer name: ${transferName.trim()}\n` : ''}Account paid into: ${paymentDetails.bankName || '—'} · ${paymentDetails.accountNumber || '—'}\nOrder details: ${orderLink}`;
+    const whatsappUrl = `https://wa.me/2348157332883?text=${encodeURIComponent(cartText)}`;
+    const whatsappWindow = window.open(whatsappUrl, '_blank');
+    if (!whatsappWindow) window.location.assign(whatsappUrl);
     setSubmittingOrder(true);
     try {
       await updateDoc(doc(db, 'orders', checkoutOrderId), {
@@ -244,22 +258,15 @@ export const CartDrawer = () => {
         paymentAccountNumber: paymentDetails.accountNumber || '',
         paymentAccountHolder: paymentDetails.accountName || '',
         paymentStatus: 'awaiting_confirmation',
+        transferName: transferName.trim(),
         paymentReportedAt: new Date(),
       });
 
-      const savedOrder = await getDoc(doc(db, 'orders', checkoutOrderId));
-      const orderData = savedOrder.data();
-      const orderLink = `${window.location.origin}/orders/${encodeURIComponent(checkoutOrderId)}`;
-      const cartText = `*New order request*\n\nOrder reference: ${checkoutOrderId}\nBusiness: ${orderData?.businessName || '—'}\nCustomer: ${orderData?.customerName || user?.displayName || 'Customer'}\nAccount paid into: ${paymentDetails.bankName || '—'} · ${paymentDetails.accountNumber || '—'}\nOrder details: ${orderLink}`;
-      const sellerPhoneNumber = '2348157332883';
-      whatsappWindow.location.href = `https://wa.me/${sellerPhoneNumber}?text=${encodeURIComponent(cartText)}`;
       setPaymentDialogOpen(false);
       setCheckoutOrderId(null);
-      clearCart();
     } catch (error) {
-      whatsappWindow.close();
       console.error('Failed to save order:', error);
-      toast.error('Could not save your order. Please try again.');
+      toast.error('WhatsApp opened, but we could not update the payment status. You can resend the message from Order History.');
     } finally {
       setSubmittingOrder(false);
     }
@@ -506,8 +513,13 @@ export const CartDrawer = () => {
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-4"><span className="text-gray-500">Bank</span><span className="min-w-0 break-words text-right font-medium">{paymentDetails.bankName || 'Not configured'}</span></div>
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-4"><span className="text-gray-500">Account name</span><span className="min-w-0 break-words text-right font-medium">{paymentDetails.accountName || 'Not configured'}</span></div>
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3"><span className="text-gray-500">Account number</span><div className="flex min-w-0 items-center justify-end gap-2"><span className="min-w-0 break-all text-right font-semibold tracking-wide">{paymentDetails.accountNumber || 'Not configured'}</span>{paymentDetails.accountNumber && <Button type="button" variant="outline" size="sm" onClick={() => void copyAccountNumber()} aria-label="Copy account number" className="h-8 shrink-0 gap-1.5 px-2"><>{accountCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{accountCopied ? 'Copied' : 'Copy'}</></Button>}</div></div>
-            <div className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 border-t border-gray-200 pt-3 font-semibold"><span>Items subtotal</span><span className="ml-auto text-right">{NAIRA_SYMBOL}{total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+            <div className="flex min-w-0 flex-wrap justify-between gap-x-4 gap-y-1 border-t border-gray-200 pt-3 font-semibold"><span>Items subtotal</span><span className="ml-auto text-right">{NAIRA_SYMBOL}{checkoutItemsSubtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
             <p className="break-words text-xs text-gray-500">Shipping is confirmed with the seller and is not included in this amount.</p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="transferName">Name used for the transfer (if different)</Label>
+            <input id="transferName" value={transferName} onChange={(event) => setTransferName(event.target.value)} maxLength={100} placeholder="Enter the name shown on the transfer" className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm" />
+            <p className="text-xs text-gray-500">If you pay from an account with a different name, enter it here so the seller can match your payment to your order. It will be included in your WhatsApp message.</p>
           </div>
           {bankAccounts.length === 0 && <p className="text-sm text-amber-700">The seller has not finished setting up bank details. Contact them in WhatsApp before transferring.</p>}
           {bankAccounts.length > 1 && <p className="text-xs text-gray-500">Payments received in any account are confirmed against this order, so double-check the account number before transferring.</p>}

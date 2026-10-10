@@ -1,16 +1,43 @@
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
-const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { getStorage } = require('firebase-admin/storage');
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
-initializeApp();
-const db = getFirestore();
+const app = initializeApp();
+const FIRESTORE_DATABASES = {
+  default: getFirestore(app),
+  demo: getFirestore(app, 'demo'),
+};
 const OWNER_EMAIL = 'opefayemi1@gmail.com';
 const STAFF_ROLES = new Set(['manager', 'attendant']);
+const projectId = process.env.GCLOUD_PROJECT;
+const PRODUCT_IMAGE_ORIGINS = new Set([
+  `https://${projectId}.web.app`,
+  `https://${projectId}.firebaseapp.com`,
+  `https://${projectId}-demo.web.app`,
+  `https://${projectId}-demo.firebaseapp.com`,
+  'http://localhost:3000',
+]);
 
-async function resolveRole(uid, token = {}) {
+// The demo and production hosting sites share this project's Cloud Functions
+// but keep their data in different Firestore databases. Route every request to
+// the database that matches the site it came from, defaulting to production.
+function databaseFor(request) {
+  const origin = String(
+    request?.rawRequest?.headers?.origin
+      || request?.rawRequest?.headers?.referer
+      || (typeof request?.get === 'function' ? request.get('origin') || '' : '')
+      || '',
+  ).toLowerCase();
+  return origin.includes('opnext-fashion-demo')
+    ? FIRESTORE_DATABASES.demo
+    : FIRESTORE_DATABASES.default;
+}
+
+async function resolveRole(db, uid, token = {}) {
   if (token.email === OWNER_EMAIL) return 'manager';
   if (token.manager === true) return 'manager';
   if (token.attendant === true) return 'attendant';
@@ -21,7 +48,8 @@ async function resolveRole(uid, token = {}) {
 
 async function requireRole(request, roles) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to continue.');
-  const role = await resolveRole(request.auth.uid, request.auth.token);
+  const db = databaseFor(request);
+  const role = await resolveRole(db, request.auth.uid, request.auth.token);
   if (!roles.includes(role)) throw new HttpsError('permission-denied', 'Your staff role cannot perform this action.');
   return { uid: request.auth.uid, role };
 }
@@ -36,6 +64,7 @@ async function requireSalesAccess(request) {
   const actor = await requireRole(request, ['manager', 'attendant']);
   if (actor.role === 'manager') return actor;
   if (request.auth.token.canSell === true) return actor;
+  const db = databaseFor(request);
   const staff = await db.doc(`staff/${request.auth.uid}`).get();
   if (staff.exists && staff.get('canSell') === true) return actor;
   throw new HttpsError('permission-denied', 'You have not been given permission to record sales.');
@@ -72,11 +101,11 @@ function costSummary(total, costTotal) {
   };
 }
 
-async function resolvePaymentTender(paymentMethod, paymentAccountId) {
+async function resolvePaymentTender(db, paymentMethod, paymentAccountId) {
   if (paymentMethod === 'cash') return { paymentMethod, paymentAccountId: null, paymentAccountName: 'Cash' };
 
   const settings = await db.doc('storeSettings/payment').get();
-  const settingsData = settings.exists() ? settings.data() : {};
+  const settingsData = settings.exists ? settings.data() : {};
   const accounts = Array.isArray(settingsData.bankAccounts) && settingsData.bankAccounts.length
     ? settingsData.bankAccounts
     : (settingsData.accountNumber || settingsData.bankName
@@ -143,25 +172,31 @@ function changeStock(product, item, delta) {
 const money = (value) => `₦${Number(value || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // Alerts every admin the moment a customer places an order, so nobody has to
-// keep refreshing the orders screen to notice new sales.
-exports.notifyNewOrder = onDocumentCreated('orders/{orderId}', async (event) => {
-  const order = event.data?.data();
-  if (!order) return;
-  const itemCount = (order.items || []).reduce((sum, item) => sum + quantityOf(item.quantity), 0);
-  const who = order.customerName || order.email || 'A customer';
+// keep refreshing the orders screen to notice new sales. Exported for every
+// configured database so demo and production receive their own notifications.
+function notifyNewOrderHandler(firestore) {
+  return async (event) => {
+    const order = event.data?.data();
+    if (!order) return;
+    const itemCount = (order.items || []).reduce((sum, item) => sum + quantityOf(item.quantity), 0);
+    const who = order.customerName || order.email || 'A customer';
 
-  await db.collection('notifications').add({
-    type: 'new_order',
-    title: 'New order received',
-    body: `${who} · ${itemCount} ${itemCount === 1 ? 'item' : 'items'} · ${money(order.total)}`,
-    orderId: event.params.orderId,
-    createdAt: FieldValue.serverTimestamp(),
-  });
-});
+    await firestore.collection('notifications').add({
+      type: 'new_order',
+      title: 'New order received',
+      body: `${who} · ${itemCount} ${itemCount === 1 ? 'item' : 'items'} · ${money(order.total)}`,
+      orderId: event.params.orderId,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  };
+}
+
+exports.notifyNewOrder = onDocumentCreated('orders/{orderId}', notifyNewOrderHandler(FIRESTORE_DATABASES.default));
+exports.notifyNewOrderDemo = onDocumentCreated({ document: 'orders/{orderId}', database: 'demo' }, notifyNewOrderHandler(FIRESTORE_DATABASES.demo));
 
 // Keep customer order history available for two months, then remove expired
 // order documents while leaving the separate sales ledger intact.
-exports.deleteExpiredOrders = onSchedule({ schedule: 'every day 02:00', timeZone: 'Africa/Lagos' }, async () => {
+async function deleteExpiredOrdersFrom(firestore) {
   const now = new Date();
   const dayOfMonth = now.getUTCDate();
   const cutoff = new Date(now);
@@ -173,28 +208,38 @@ exports.deleteExpiredOrders = onSchedule({ schedule: 'every day 02:00', timeZone
   let deleted = 0;
 
   while (true) {
-    const expired = await db.collection('orders')
+    const expired = await firestore.collection('orders')
       .where('createdAt', '<', cutoffTimestamp)
       .orderBy('createdAt', 'asc')
       .limit(400)
       .get();
     if (expired.empty) break;
-    const batch = db.batch();
+    const batch = firestore.batch();
     expired.docs.forEach((order) => batch.delete(order.ref));
     await batch.commit();
     deleted += expired.size;
   }
 
-  console.info(`Deleted ${deleted} orders older than ${cutoff.toISOString()}.`);
   return { deleted, cutoff: cutoff.toISOString() };
+}
+
+exports.deleteExpiredOrders = onSchedule({ schedule: 'every day 02:00', timeZone: 'Africa/Lagos' }, async () => {
+  const results = {};
+  for (const [databaseId, firestore] of Object.entries(FIRESTORE_DATABASES)) {
+    results[databaseId] = await deleteExpiredOrdersFrom(firestore);
+    console.info(`[${databaseId}] Deleted ${results[databaseId].deleted} orders older than ${results[databaseId].cutoff}.`);
+  }
+  return results;
 });
 
 exports.recordSale = onCall(async (request) => {
   const actor = await requireSalesAccess(request);
+  const db = databaseFor(request);
   const items = Array.isArray(request.data?.items) ? request.data.items : [];
   if (items.length === 0) throw new HttpsError('invalid-argument', 'Add at least one item to the sale.');
 
   const tender = await resolvePaymentTender(
+    db,
     request.data?.paymentMethod === 'cash' ? 'cash' : 'bank_transfer',
     request.data?.paymentAccountId,
   );
@@ -272,6 +317,7 @@ exports.recordSale = onCall(async (request) => {
 
 exports.setStaffRole = onCall(async (request) => {
   await requireRole(request, ['manager']);
+  const db = databaseFor(request);
   const email = String(request.data?.email || '').trim().toLowerCase();
   const role = request.data?.role;
   if (!email || !['attendant', 'manager', 'customer'].includes(role)) {
@@ -301,6 +347,7 @@ exports.setStaffRole = onCall(async (request) => {
 
 exports.completeOrder = onCall(async (request) => {
   const actor = await requireRole(request, ['manager', 'attendant']);
+  const db = databaseFor(request);
   const orderId = String(request.data?.orderId || '');
   if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
 
@@ -386,6 +433,7 @@ exports.completeOrder = onCall(async (request) => {
 // prices are checked again transactionally before saving the revised total.
 exports.revisePendingOrder = onCall(async (request) => {
   const actor = await requireRole(request, ['manager']);
+  const db = databaseFor(request);
   const orderId = String(request.data?.orderId || '');
   const requestedQuantities = request.data?.quantities;
   if (!orderId || !Array.isArray(requestedQuantities)) {
@@ -483,6 +531,7 @@ exports.revisePendingOrder = onCall(async (request) => {
 
 exports.confirmOrderRefund = onCall(async (request) => {
   const actor = await requireRole(request, ['manager']);
+  const db = databaseFor(request);
   const orderId = String(request.data?.orderId || '');
   if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
   const orderRef = db.doc(`orders/${orderId}`);
@@ -510,9 +559,10 @@ exports.confirmOrderRefund = onCall(async (request) => {
 
 exports.updateOrderFulfillment = onCall(async (request) => {
   const actor = await requireRole(request, ['manager', 'attendant']);
+  const db = databaseFor(request);
   const orderId = String(request.data?.orderId || '');
   const status = request.data?.status;
-  if (!orderId || !['packing', 'dispatched', 'delivered'].includes(status)) {
+  if (!orderId || status !== 'dispatched') {
     throw new HttpsError('invalid-argument', 'Provide an order and a valid fulfillment status.');
   }
   const orderRef = db.doc(`orders/${orderId}`);
@@ -521,8 +571,7 @@ exports.updateOrderFulfillment = onCall(async (request) => {
     if (!snapshot.exists) throw new HttpsError('not-found', 'Order not found.');
     if (snapshot.get('status') !== 'processing') throw new HttpsError('failed-precondition', 'Only approved orders can be packed or dispatched.');
     const current = snapshot.get('fulfillmentStatus') || 'packing';
-    const transitions = { packing: ['dispatched'], dispatched: ['delivered'], delivered: [] };
-    if (!transitions[current]?.includes(status)) throw new HttpsError('failed-precondition', `Cannot move an order from ${current} to ${status}.`);
+    if (current !== 'packing') throw new HttpsError('failed-precondition', `This order is already ${current}.`);
     transaction.update(orderRef, { fulfillmentStatus: status, updatedAt: FieldValue.serverTimestamp(), updatedBy: actor.uid });
   });
   return { orderId, status };
@@ -530,6 +579,7 @@ exports.updateOrderFulfillment = onCall(async (request) => {
 
 exports.cancelPendingOrder = onCall(async (request) => {
   const actor = await requireRole(request, ['manager', 'attendant']);
+  const db = databaseFor(request);
   const orderId = String(request.data?.orderId || '');
   if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
   const orderRef = db.doc(`orders/${orderId}`);
@@ -544,6 +594,7 @@ exports.cancelPendingOrder = onCall(async (request) => {
 
 exports.confirmOrderPayment = onCall(async (request) => {
   await requireRole(request, ['manager']);
+  const db = databaseFor(request);
   const orderId = String(request.data?.orderId || '');
   if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
   const orderRef = db.doc(`orders/${orderId}`);
@@ -560,6 +611,7 @@ exports.confirmOrderPayment = onCall(async (request) => {
 
 exports.returnSaleItems = onCall(async (request) => {
   const actor = await requireRole(request, ['manager']);
+  const db = databaseFor(request);
   const saleId = String(request.data?.saleId || '');
   const reason = String(request.data?.reason || '').trim();
   const requestedItems = Array.isArray(request.data?.items) ? request.data.items : [];
@@ -666,4 +718,98 @@ exports.returnSaleItems = onCall(async (request) => {
     }
   });
   return { saleId, returnId: returnRef.id };
+});
+
+exports.shareProductImage = onRequest(async (request, response) => {
+  const db = databaseFor(request);
+  const origin = request.get('origin');
+  if (origin && PRODUCT_IMAGE_ORIGINS.has(origin)) {
+    response.set('Access-Control-Allow-Origin', origin);
+    response.set('Vary', 'Origin');
+    response.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    response.set('Access-Control-Allow-Headers', 'Authorization');
+  }
+  if (request.method === 'OPTIONS') {
+    response.status(204).end();
+    return;
+  }
+  if (request.method !== 'GET') {
+    response.status(405).send('Use GET to load a product photo.');
+    return;
+  }
+
+  try {
+    const authorization = request.get('authorization') || '';
+    const token = authorization.match(/^Bearer (.+)$/i)?.[1];
+    if (!token) {
+      response.status(401).send('Sign in before sharing product photos.');
+      return;
+    }
+    const decoded = await getAuth().verifyIdToken(token);
+    const role = await resolveRole(db, decoded.uid, decoded);
+    if (role !== 'manager') {
+      response.status(403).send('Only store managers can share product photos.');
+      return;
+    }
+
+    const productId = String(request.query.productId || '');
+    const variantId = String(request.query.variantId || '');
+    if (!productId || productId.length > 150) {
+      response.status(400).send('A valid product is required.');
+      return;
+    }
+    const productSnapshot = await db.doc(`products/${productId}`).get();
+    if (!productSnapshot.exists) {
+      response.status(404).send('This product no longer exists.');
+      return;
+    }
+    const product = productSnapshot.data();
+    if (product.status === 'inactive') {
+      response.status(409).send('This product is inactive.');
+      return;
+    }
+
+    const requestedImageUrl = String(request.query.imageUrl || '');
+    let imageUrl = '';
+    if (variantId) {
+      const variant = (Array.isArray(product.variants) ? product.variants : []).find((entry) => entry.id === variantId);
+      if (!variant || Number(variant.stock) <= 0) {
+        response.status(409).send('This variation is no longer in stock. Refresh inventory and try again.');
+        return;
+      }
+      const allowedImages = [variant.imageUrl, product.imageUrl].filter(Boolean);
+      if (!allowedImages.includes(requestedImageUrl)) {
+        response.status(403).send('That photo does not belong to the selected variation.');
+        return;
+      }
+      imageUrl = requestedImageUrl;
+    } else if (!(Array.isArray(product.variants) && product.variants.length) && Number(product.stock) > 0) {
+      const allowedImages = [product.imageUrl, ...(Array.isArray(product.images) ? product.images : [])].filter(Boolean);
+      if (!allowedImages.includes(requestedImageUrl)) {
+        response.status(403).send('That photo does not belong to this product.');
+        return;
+      }
+      imageUrl = requestedImageUrl;
+    } else {
+      response.status(409).send('This item has no available stock.');
+      return;
+    }
+
+    const parsedUrl = new URL(imageUrl);
+    const encodedPath = parsedUrl.pathname.match(/^\/v0\/b\/[^/]+\/o\/(.+)$/)?.[1];
+    const objectPath = encodedPath ? decodeURIComponent(encodedPath) : '';
+    const ALLOWED_PREFIXES = ['products/', 'demo/products/', 'live/products/'];
+    if (parsedUrl.hostname !== 'firebasestorage.googleapis.com' || !ALLOWED_PREFIXES.some((prefix) => objectPath.startsWith(prefix))) {
+      response.status(400).send('The product photo is not stored in the product image bucket.');
+      return;
+    }
+    const imageFile = getStorage().bucket().file(objectPath);
+    const [[bytes], [metadata]] = await Promise.all([imageFile.download(), imageFile.getMetadata()]);
+    response.set('Content-Type', metadata.contentType || 'application/octet-stream');
+    response.set('Cache-Control', 'private, no-store');
+    response.status(200).send(bytes);
+  } catch (error) {
+    console.error('Could not prepare product image for WhatsApp share:', error);
+    response.status(500).send('Could not prepare this product photo. Please try again.');
+  }
 });

@@ -59,7 +59,7 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'fulfillmentStatus', 'updatedAt', 'updatedBy'
         ]) &&
-        request.resource.data.fulfillmentStatus in ['packing', 'dispatched', 'delivered']
+        request.resource.data.fulfillmentStatus in ['packing', 'dispatched']
       );
       allow delete: if isAdmin();
     }

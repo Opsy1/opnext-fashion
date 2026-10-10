@@ -129,6 +129,102 @@ input[type="number"] {
   appearance: textfield;
 }
 
+.shop-hero {
+  background: linear-gradient(115deg, #f4f1ec 0%, #f8f6f2 55%, #ece5da 100%);
+  isolation: isolate;
+}
+.shop-hero-carousel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 58%;
+  height: 100%;
+  z-index: 0;
+}
+.shop-hero-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 42%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.2s ease-in-out;
+}
+.shop-hero-photo.active {
+  opacity: 1;
+  pointer-events: auto;
+}
+.shop-hero-photo-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #f4f1ec 0%, rgb(244 241 236 / 98%) 43%, rgb(244 241 236 / 78%) 60%, rgb(244 241 236 / 8%) 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+.shop-hero-content {
+  position: relative;
+  z-index: 10;
+}
+.shop-hero-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 10;
+  background: rgba(0, 0, 0, 0.4);
+  color: white;
+  border: none;
+  border-radius: 50%;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.3s ease;
+}
+.shop-hero-nav:hover {
+  background: rgba(0, 0, 0, 0.6);
+}
+.shop-hero-nav.prev {
+  left: 16px;
+}
+.shop-hero-nav.next {
+  right: 16px;
+}
+.shop-hero-indicators {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  z-index: 10;
+}
+.shop-hero-indicator {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  transition: background 0.3s ease;
+}
+.shop-hero-indicator.active {
+  background: white;
+}
+@media (max-width: 640px) {
+  .shop-hero-carousel,
+  .shop-hero-photo { width: 68%; object-position: 42% center; }
+  .shop-hero-photo-shade { background: linear-gradient(90deg, #f4f1ec 0%, rgb(244 241 236 / 95%) 48%, rgb(244 241 236 / 55%) 74%, rgb(244 241 236 / 10%) 100%); }
+  .shop-hero-nav { width: 40px; height: 40px; }
+  .shop-hero-nav.prev { left: 8px; }
+  .shop-hero-nav.next { right: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shop-hero-photo { transition: none !important; }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
