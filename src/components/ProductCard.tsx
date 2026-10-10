@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShoppingCart, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ShoppingCart, Eye, ChevronLeft, ChevronRight, Package } from 'lucide-react';
 import { Product, ProductVariant } from '../types';
 import { getVariantLabel } from '../lib/products';
 import { useCart } from '../contexts/CartContext';
@@ -66,12 +66,18 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           nativeButton={false}
           render={<div className="aspect-[4/5] relative overflow-hidden bg-gray-50 flex items-center justify-center cursor-pointer" />}
         >
+              {(selectedVariant?.imageUrl || product.imageUrl) ? (
               <img 
-              src={selectedVariant?.imageUrl || product.imageUrl}
-              alt={product.name} 
-              className="object-cover w-full h-full transition-transform duration-700 ease-out group-hover:scale-105 cursor-pointer"
-              referrerPolicy="no-referrer"
-            />
+                src={selectedVariant?.imageUrl || product.imageUrl}
+                alt={product.name} 
+                className="object-cover w-full h-full transition-transform duration-700 ease-out group-hover:scale-105 cursor-pointer"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center bg-gray-100 text-gray-300">
+                <Package className="h-10 w-10" />
+              </div>
+            )}
             
             {/* Badges Overlays */}
             <div className="absolute top-3 left-3 flex flex-col gap-2 z-10">
@@ -107,6 +113,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 className="flex w-full h-full transition-transform duration-500 ease-in-out md:absolute md:inset-0"
                 style={{ transform: `translateX(-${currentImageIndex * 100}%)` }}
               >
+                 {productDisplayImages.length === 0 && (
+                   <div className="w-full h-full flex items-center justify-center text-gray-300">
+                     <Package className="h-16 w-16" />
+                   </div>
+                 )}
                  {productDisplayImages.map((src, index) => (
                    <div key={index} className="w-full h-full flex-shrink-0 relative flex items-center justify-center p-4">
                      <img 

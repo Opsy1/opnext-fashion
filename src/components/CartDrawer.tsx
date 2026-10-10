@@ -332,12 +332,18 @@ export const CartDrawer = () => {
                       }`}
                     >
                       <div className="h-20 w-16 sm:h-24 sm:w-20 rounded-xl overflow-hidden bg-gray-50 flex-shrink-0 cursor-pointer" onClick={() => window.open(getImageViewerPath(item.product, item.selectedImage || item.product.imageUrl), '_blank')}>
-                         <img
-                           src={item.selectedImage || item.product.imageUrl}
-                           alt={item.product.name}
-                           className="h-full w-full object-cover"
-                           referrerPolicy="no-referrer"
-                         />
+                         {(item.selectedImage || item.product.imageUrl) ? (
+                           <img
+                             src={item.selectedImage || item.product.imageUrl}
+                             alt={item.product.name}
+                             className="h-full w-full object-cover"
+                             referrerPolicy="no-referrer"
+                           />
+                         ) : (
+                           <div className="flex h-full w-full items-center justify-center bg-gray-100 text-gray-300">
+                             <ShoppingBag className="h-6 w-6" />
+                           </div>
+                         )}
                        </div>
                       <div className="flex-1 flex flex-col justify-between py-1">
                         <div className="flex justify-between items-start">

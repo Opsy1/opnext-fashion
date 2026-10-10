@@ -348,16 +348,6 @@ export const Admin = () => {
           toast.error(`Image upload failed: ${uploadError?.message || String(uploadError)}`);
           return;
         }
-      } else if (finalImages.length === 0 && !editingProduct) {
-        toast.error("Please provide an image URL or upload an image.");
-        return;
-      }
-
-      let finalImageUrl = finalImages.length > 0 ? finalImages[0] : '';
-      if (!finalImageUrl) {
-        toast.error("Product must have at least one image.");
-        setUploadingImage(false);
-        return;
       }
 
       setUploadingImage(true);
@@ -371,6 +361,16 @@ export const Admin = () => {
         }
         return { ...variant, imageUrl };
       }));
+
+      // The product image is optional. When none is provided, fall back to the
+      // first variation photo so the product still has a cover image wherever
+      // one is expected (storefront, cart, admin lists).
+      let finalImageUrl = finalImages.length > 0
+        ? finalImages[0]
+        : (variantsWithImages.find((variant) => variant.imageUrl)?.imageUrl || '');
+      if (finalImageUrl && finalImages.length === 0) {
+        finalImages = [finalImageUrl];
+      }
 
       const productData = {
         name: formData.name,
@@ -817,7 +817,8 @@ export const Admin = () => {
                           </Button>
                         </div>
                         <div className="space-y-2">
-                          <Label htmlFor="image" className="text-sm font-semibold text-gray-700">Product Images</Label>
+                          <Label htmlFor="image" className="text-sm font-semibold text-gray-700">Product Images <span className="font-normal text-gray-400">(optional)</span></Label>
+                          <p className="text-xs text-gray-500">Leave this empty to use a variation photo as the product's cover image. Add photos here to show a gallery on the storefront.</p>
                           <div className="flex items-center gap-4">
                             <Input
                               id="image"
@@ -826,7 +827,6 @@ export const Admin = () => {
                               accept="image/*"
                               multiple
                               onChange={handleFileChange}
-                              required={!editingProduct && !formData.imageUrl}
                               className="file:bg-black file:text-white file:border-none file:rounded-lg file:px-4 file:py-1 file:mr-4 file:font-semibold flex-1 h-30 items-center justify-center bg-white rounded-xl pt-2 pb-2 pl-3"
                             />
                           </div>
@@ -914,7 +914,7 @@ export const Admin = () => {
                             <TableCell className="py-4 px-6">
                               <div className="flex items-center gap-4">
                                 <div className="h-14 w-12 shrink-0 rounded-lg overflow-hidden border border-gray-100 bg-white cursor-pointer" onClick={() => window.open(getImageViewerPath(product, product.imageUrl), '_blank')}>
-                                  <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                  {product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" /> : <div className="flex h-full w-full items-center justify-center bg-gray-50 text-gray-300"><Box className="h-5 w-5" /></div>}
                                 </div>
                                 <div className="min-w-0">
                                   <p className="font-semibold text-gray-900 text-sm line-clamp-1">{product.name}</p>
