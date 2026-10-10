@@ -6,7 +6,8 @@
     "node": "22"
   },
   "scripts": {
-    "lint": "node --check index.js"
+    "lint": "node --check index.js && node --check backup.js && node --check backupContract.js && node --check check-backup.js",
+    "check-backup": "node check-backup.js"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",

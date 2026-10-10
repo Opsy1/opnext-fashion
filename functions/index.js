@@ -813,3 +813,6 @@ exports.shareProductImage = onRequest(async (request, response) => {
     response.status(500).send('Could not prepare this product photo. Please try again.');
   }
 });
+
+// Firestore (production) -> Google Sheet backup triggers.
+Object.assign(exports, require('./backup'));
