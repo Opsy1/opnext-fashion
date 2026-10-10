@@ -476,6 +476,7 @@ export const Admin = () => {
         toast.error('This product still has stock. Sell it or receive/adjust its stock before deleting the product.');
         return;
       }
+      if (productToDelete && !window.confirm(`Delete “${productToDelete.name}” from inventory? This permanently removes the product and its photos and cannot be undone.`)) return;
       await deleteDoc(doc(db, 'products', id));
 
       if (productToDelete) {
