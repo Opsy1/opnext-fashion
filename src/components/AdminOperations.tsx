@@ -154,6 +154,11 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     .slice(0, 10);
   const purchaseTotalCost = purchaseLines.reduce((sum, line) => sum + line.unitCost * line.quantity, 0);
   const purchaseUnitCount = purchaseLines.reduce((sum, line) => sum + line.quantity, 0);
+  const purchaseLinesValid = purchaseLines.length > 0 && purchaseLines.every((line) => (
+    Math.floor(Number(line.quantity) || 0) >= 1
+    && Number.isFinite(Number(line.unitCost))
+    && Number(line.unitCost) >= 0
+  ));
   const purchaseActiveStep = purchaseLines.length === 0 ? 1 : purchaseStep;
   const orderEditTotal = editingPendingOrder
     ? (editingPendingOrder.items || []).reduce((sum: number, item: any, index: number) => sum + Number(item.price || 0) * (orderEditQuantities[index] || 0), 0)
@@ -583,6 +588,12 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     setPurchaseProductId('');
     setPurchaseQuantities({});
     setPurchaseUnitCost('');
+  };
+
+  const updatePurchaseLine = (index: number, patch: Partial<PurchaseLine>) => {
+    setPurchaseLines((current) => current.map((line, lineIndex) => (
+      lineIndex === index ? { ...line, ...patch } : line
+    )));
   };
 
   const submitPurchase = async (event: React.FormEvent) => {
@@ -1146,8 +1157,14 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                         <p className="truncate text-sm font-semibold text-gray-900">{line.productName}</p>
                         <p className="truncate text-xs text-gray-500">{line.variantLabel || 'Variation'}</p>
                       </div>
-                      <div className="w-16 text-right"><p className="text-[11px] font-medium uppercase text-gray-400">Qty</p><p className="text-sm font-semibold tabular-nums text-gray-900">{line.quantity}</p></div>
-                      <div className="w-24 text-right"><p className="text-[11px] font-medium uppercase text-gray-400">Unit</p><p className="text-sm tabular-nums text-gray-700">{money(line.unitCost)}</p></div>
+                      <div className="w-20">
+                        <Label htmlFor={`review-qty-${index}`} className="text-[11px] font-medium uppercase text-gray-400">Qty</Label>
+                        <Input id={`review-qty-${index}`} type="number" min="0" step="1" defaultValue={line.quantity} onChange={(event) => updatePurchaseLine(index, { quantity: Math.max(0, Math.floor(Number(event.target.value) || 0)) })} className="mt-0.5 h-9 w-20 text-center" />
+                      </div>
+                      <div className="w-28">
+                        <Label htmlFor={`review-unit-${index}`} className="text-[11px] font-medium uppercase text-gray-400">Unit cost</Label>
+                        <Input id={`review-unit-${index}`} type="number" min="0" step="0.01" inputMode="decimal" defaultValue={line.unitCost} onChange={(event) => updatePurchaseLine(index, { unitCost: Math.max(0, Number(event.target.value) || 0) })} className="mt-0.5 h-9 w-28 text-right" />
+                      </div>
                       <div className="w-28 text-right"><p className="text-[11px] font-medium uppercase text-gray-400">Line total</p><p className="text-sm font-bold tabular-nums text-gray-900">{money(line.unitCost * line.quantity)}</p></div>
                       <Button type="button" size="icon" variant="ghost" aria-label="Remove purchase SKU" onClick={() => setPurchaseLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} className="text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></Button>
                     </div>;
@@ -1160,7 +1177,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
               </>}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <Button type="button" variant="outline" onClick={() => setPurchaseStep(1)} className="h-11"><ArrowLeft className="mr-2 h-4 w-4" />Add more stock</Button>
-                <Button type="button" disabled={purchaseLines.length === 0} onClick={() => setPurchaseStep(3)} className="h-11 bg-black text-white hover:bg-gray-800">Continue<ArrowRight className="ml-2 h-4 w-4" /></Button>
+                <div className="flex items-center gap-3">
+                  {!purchaseLinesValid && purchaseLines.length > 0 && <span className="text-xs text-amber-700">Each line needs a quantity of at least 1 and a valid unit cost.</span>}
+                  <Button type="button" disabled={!purchaseLinesValid} onClick={() => setPurchaseStep(3)} className="h-11 bg-black text-white hover:bg-gray-800">Continue<ArrowRight className="ml-2 h-4 w-4" /></Button>
+                </div>
               </div>
             </div>}
 
