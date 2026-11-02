@@ -12,6 +12,11 @@ export interface PurchaseCostRecord {
 
 const dateValue = (value: any) => (value?.toDate ? value.toDate() : new Date(value || 0));
 
+// A fully returned sale has no remaining revenue, so it carries no cost and no
+// margin. Treating it as zero keeps old records (where costTotal was left set
+// after the return) consistent with newly returned sales.
+const isFullyReturned = (sale: any) => sale?.status === 'returned' || Number(sale?.total) <= 0;
+
 export const latestUnitCostByProduct = (purchases: PurchaseCostRecord[]): Record<string, number> => {
   const newestFirst = [...purchases].filter((purchase) => purchase.status !== 'reversed').sort(
     (left, right) => dateValue(right.receivedAt).getTime() - dateValue(left.receivedAt).getTime(),
@@ -38,6 +43,7 @@ export const marginPercent = (sellingPrice: number, unitCost: number): number | 
 };
 
 export const historicalSaleCost = (sale: any, purchases: PurchaseCostRecord[]): number | null => {
+  if (isFullyReturned(sale)) return 0;
   if (Number(sale?.costTotal) > 0) return Number(sale.costTotal);
   const items = Array.isArray(sale?.items) ? sale.items : [];
   if (!items.length) return sale?.costTotal != null && Number(sale.costTotal) > 0 ? Number(sale.costTotal) : null;

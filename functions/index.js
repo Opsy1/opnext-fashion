@@ -5,6 +5,9 @@ const { getStorage } = require('firebase-admin/storage');
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { setGlobalOptions } = require('firebase-functions/v2');
+
+setGlobalOptions({ region: 'europe-west1' });
 
 const app = initializeApp();
 const FIRESTORE_DATABASES = {
@@ -17,8 +20,12 @@ const projectId = process.env.GCLOUD_PROJECT;
 const PRODUCT_IMAGE_ORIGINS = new Set([
   `https://${projectId}.web.app`,
   `https://${projectId}.firebaseapp.com`,
-  `https://${projectId}-demo.web.app`,
-  `https://${projectId}-demo.firebaseapp.com`,
+  'https://lamladstore.com',
+  'https://www.lamladstore.com',
+  'https://demolamladstore.web.app',
+  'https://demolamladstore.firebaseapp.com',
+  'https://demolamladstore.com',
+  'https://www.demolamladstore.com',
   'http://localhost:3000',
 ]);
 
@@ -32,7 +39,7 @@ function databaseFor(request) {
       || (typeof request?.get === 'function' ? request.get('origin') || '' : '')
       || '',
   ).toLowerCase();
-  return origin.includes('opnext-fashion-demo')
+  return origin.includes('demolamladstore')
     ? FIRESTORE_DATABASES.demo
     : FIRESTORE_DATABASES.default;
 }
@@ -683,7 +690,7 @@ exports.returnSaleItems = onCall(async (request) => {
     const nextReturnedItems = [...alreadyReturned, ...returnLines.map(({ originalIndex, quantity, item }) => ({ originalIndex, quantity, productId: item.productId, variantId: item.variantId || null }))];
     const fullyReturned = originalItems.every((item, originalIndex) => nextReturnedItems.filter((line) => line.originalIndex === originalIndex).reduce((sum, line) => sum + quantityOf(line.quantity), 0) >= quantityOf(item.quantity));
     const netTotal = Math.max(0, Number(sale.total || 0) - returnTotal);
-    const netCost = Math.max(0, Number(sale.costTotal || 0) - returnCost);
+    const netCost = netTotal <= 0 ? 0 : Math.max(0, Number(sale.costTotal || 0) - returnCost);
     const now = FieldValue.serverTimestamp();
     transaction.update(saleRef, {
       returnedItems: nextReturnedItems,
@@ -777,7 +784,7 @@ exports.shareProductImage = onRequest(async (request, response) => {
         response.status(409).send('This variation is no longer in stock. Refresh inventory and try again.');
         return;
       }
-      const allowedImages = [variant.imageUrl, product.imageUrl].filter(Boolean);
+      const allowedImages = [variant.imageUrl, product.imageUrl, ...(Array.isArray(product.images) ? product.images : [])].filter(Boolean);
       if (!allowedImages.includes(requestedImageUrl)) {
         response.status(403).send('That photo does not belong to the selected variation.');
         return;
@@ -814,5 +821,7 @@ exports.shareProductImage = onRequest(async (request, response) => {
   }
 });
 
-// Firestore (production) -> Google Sheet backup triggers.
-Object.assign(exports, require('./backup'));
+// NOTE: The Firestore -> Google Sheet backup triggers (backup.js) are currently
+// not deployed because they require the SHEETS_WEBHOOK_URL/SHEETS_WEBHOOK_SECRET
+// secrets in Secret Manager. Wire them back by uncommenting the line below once
+// the secrets are set: `Object.assign(exports, require('./backup'));`

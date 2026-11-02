@@ -1,17 +1,17 @@
 {
   "projects": {
-    "default": "opnext-fashion",
-    "demo": "opnext-fashion",
-    "production": "opnext-fashion"
+    "default": "lamlastore",
+    "demo": "lamlastore",
+    "production": "lamlastore"
   },
   "targets": {
-    "opnext-fashion": {
+    "lamlastore": {
       "hosting": {
         "production": [
-          "opnext-fashion"
+          "lamlastore"
         ],
         "demo": [
-          "opnext-fashion-demo"
+          "demolamladstore"
         ]
       }
     }

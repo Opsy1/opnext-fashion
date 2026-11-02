@@ -1,4 +1,4 @@
-import { collection, doc, runTransaction } from 'firebase/firestore';
+import { Transaction, collection, doc, runTransaction } from 'firebase/firestore';
 import { db } from './firebase';
 import { ProductVariant } from '../types';
 
@@ -12,7 +12,101 @@ export interface PurchaseLine {
   unitCost: number;
 }
 
+export type PurchaseDraftStatus = 'draft' | 'pending_review' | 'finalized' | 'cancelled';
+
+export interface PurchaseDraftInput {
+  vendorId: string;
+  vendorName: string;
+  reference: string;
+  notes: string;
+  items: PurchaseLine[];
+}
+
+export interface PurchaseDraftDoc extends PurchaseDraftInput {
+  id: string;
+  status: PurchaseDraftStatus;
+  totalCost: number;
+  createdBy: string;
+  createdByName: string;
+  createdAt?: any;
+  updatedAt?: any;
+  updatedBy?: string;
+  updatedByName?: string;
+  submittedBy?: string;
+  submittedByName?: string;
+  submittedAt?: any;
+  finalizedBy?: string;
+  finalizedByName?: string;
+  finalizedAt?: any;
+  purchaseId?: string;
+  cancelledBy?: string;
+  cancelledByName?: string;
+  cancelledAt?: any;
+}
+
 const quantityOf = (value: unknown) => Math.max(0, Math.floor(Number(value) || 0));
+const totalOf = (items: PurchaseLine[]) => items.reduce((sum, item) => sum + Number(item.unitCost) * quantityOf(item.quantity), 0);
+
+// A receipt/draft is only safe to apply to stock when it names a vendor and
+// every line carries a whole quantity and a non-negative unit cost.
+const assertPurchaseReady = (items: PurchaseLine[], vendorId: string) => {
+  if (!items.length) throw new Error('Add at least one SKU to this purchase.');
+  if (!vendorId) throw new Error('Choose the vendor this purchase came from.');
+  if (items.some((item) => quantityOf(item.quantity) < 1)) throw new Error('Every purchase quantity must be at least one.');
+  if (items.some((item) => Number(item.unitCost) < 0 || !Number.isFinite(Number(item.unitCost)))) throw new Error('Purchase unit cost must be zero or greater.');
+};
+
+// Increments every variation's stock and snapshots the latest unit cost. Shared
+// by the direct receipt flow and by finalizing a saved draft so both paths apply
+// inventory identically.
+const applyReceiptToInventory = async (transaction: Transaction, items: PurchaseLine[]) => {
+  const productRefs = new Map(
+    [...new Set(items.map((item) => item.productId))]
+      .map((productId) => [productId, doc(db, 'products', productId)] as const),
+  );
+  const snapshots = new Map<string, Record<string, any>>();
+  for (const [productId, productRef] of productRefs) {
+    const snapshot = await transaction.get(productRef);
+    if (!snapshot.exists()) throw new Error('A product in this purchase no longer exists.');
+    snapshots.set(productId, snapshot.data());
+  }
+
+  const updatedProducts = new Map<string, Record<string, any>>();
+  for (const item of items) {
+    const product = updatedProducts.get(item.productId) || snapshots.get(item.productId);
+    if (!product) throw new Error('A product in this purchase could not be loaded.');
+
+    if (!product.variants?.length || !item.variantId) throw new Error(`${item.productName}: configure and select a variation line before receiving stock.`);
+    const variants = product.variants as ProductVariant[];
+    const variantIndex = variants.findIndex((variant) => variant.id === item.variantId);
+    if (variantIndex < 0) throw new Error(`${item.productName}: the selected variation no longer exists.`);
+    const selectedVariant = variants[variantIndex];
+    const selectedAttributes = selectedVariant.attributes || {
+      ...(selectedVariant.color ? { Color: selectedVariant.color } : {}),
+      ...(selectedVariant.size ? { Size: selectedVariant.size } : {}),
+    };
+    const stableAttributes = (value: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))));
+    if (item.variantAttributes && stableAttributes(item.variantAttributes) !== stableAttributes(selectedAttributes)) {
+      throw new Error(`${item.productName}: the selected variation changed. Review the purchase.`);
+    }
+    const nextVariants = variants.map((variant, index) => index === variantIndex
+      ? { ...variant, stock: quantityOf(variant.stock) + quantityOf(item.quantity), costPrice: Number(item.unitCost) || 0 }
+      : variant);
+    const stock = nextVariants.reduce((sum, variant) => sum + quantityOf(variant.stock), 0);
+    // Snapshot the latest unit cost so margins stay accurate even when a
+    // receipt is edited, archived or read by someone without purchase access.
+    updatedProducts.set(item.productId, { ...product, variants: nextVariants, stock, isAvailable: stock > 0, costPrice: Number(item.unitCost) || 0 });
+  }
+
+  for (const [productId, product] of updatedProducts) {
+    transaction.update(productRefs.get(productId)!, {
+      ...(product.variants ? { variants: product.variants } : {}),
+      stock: product.stock,
+      isAvailable: product.isAvailable,
+      costPrice: product.costPrice,
+    });
+  }
+};
 
 export const receivePurchase = async (
   items: PurchaseLine[],
@@ -23,62 +117,13 @@ export const receivePurchase = async (
   receivedBy: string,
   receivedByName: string,
 ) => {
-  if (items.length === 0) throw new Error('Add at least one SKU to this purchase.');
-  if (!vendorId) throw new Error('Choose the vendor this purchase came from.');
-  if (items.some((item) => quantityOf(item.quantity) < 1)) throw new Error('Every purchase quantity must be at least one.');
-  if (items.some((item) => Number(item.unitCost) < 0 || !Number.isFinite(Number(item.unitCost)))) throw new Error('Purchase unit cost must be zero or greater.');
+  assertPurchaseReady(items, vendorId);
 
-  const productRefs = new Map(
-    [...new Set(items.map((item) => item.productId))]
-      .map((productId) => [productId, doc(db, 'products', productId)] as const),
-  );
   const purchaseRef = doc(collection(db, 'purchases'));
 
   await runTransaction(db, async (transaction) => {
-    const snapshots = new Map<string, Record<string, any>>();
-    for (const [productId, productRef] of productRefs) {
-      const snapshot = await transaction.get(productRef);
-      if (!snapshot.exists()) throw new Error('A product in this purchase no longer exists.');
-      snapshots.set(productId, snapshot.data());
-    }
+    await applyReceiptToInventory(transaction, items);
 
-    const updatedProducts = new Map<string, Record<string, any>>();
-    for (const item of items) {
-      const product = updatedProducts.get(item.productId) || snapshots.get(item.productId);
-      if (!product) throw new Error('A product in this purchase could not be loaded.');
-
-      if (!product.variants?.length || !item.variantId) throw new Error(`${item.productName}: configure and select a variation line before receiving stock.`);
-      const variants = product.variants as ProductVariant[];
-      const variantIndex = variants.findIndex((variant) => variant.id === item.variantId);
-      if (variantIndex < 0) throw new Error(`${item.productName}: the selected variation no longer exists.`);
-      const selectedVariant = variants[variantIndex];
-      const selectedAttributes = selectedVariant.attributes || {
-        ...(selectedVariant.color ? { Color: selectedVariant.color } : {}),
-        ...(selectedVariant.size ? { Size: selectedVariant.size } : {}),
-      };
-      const stableAttributes = (value: Record<string, string>) => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))));
-      if (item.variantAttributes && stableAttributes(item.variantAttributes) !== stableAttributes(selectedAttributes)) {
-        throw new Error(`${item.productName}: the selected variation changed. Review the purchase.`);
-      }
-      const nextVariants = variants.map((variant, index) => index === variantIndex
-        ? { ...variant, stock: quantityOf(variant.stock) + quantityOf(item.quantity), costPrice: Number(item.unitCost) || 0 }
-        : variant);
-      const stock = nextVariants.reduce((sum, variant) => sum + quantityOf(variant.stock), 0);
-      // Snapshot the latest unit cost so margins stay accurate even when a
-      // receipt is edited, archived or read by someone without purchase access.
-      updatedProducts.set(item.productId, { ...product, variants: nextVariants, stock, isAvailable: stock > 0, costPrice: Number(item.unitCost) || 0 });
-    }
-
-    for (const [productId, product] of updatedProducts) {
-      transaction.update(productRefs.get(productId)!, {
-        ...(product.variants ? { variants: product.variants } : {}),
-        stock: product.stock,
-        isAvailable: product.isAvailable,
-        costPrice: product.costPrice,
-      });
-    }
-
-    const totalCost = items.reduce((sum, item) => sum + (Number(item.unitCost) * quantityOf(item.quantity)), 0);
     transaction.set(purchaseRef, {
       vendorId,
       vendorName: vendorName.trim(),
@@ -86,7 +131,7 @@ export const receivePurchase = async (
       reference: reference.trim(),
       notes: notes.trim(),
       items,
-      totalCost,
+      totalCost: totalOf(items),
       receivedBy,
       receivedByName,
       receivedAt: new Date(),
@@ -95,6 +140,169 @@ export const receivePurchase = async (
   });
 
   return purchaseRef.id;
+};
+
+export const createPurchaseDraft = async (
+  vendorId: string,
+  vendorName: string,
+  createdBy: string,
+  createdByName: string,
+) => {
+  const draftRef = doc(collection(db, 'purchaseDrafts'));
+  await runTransaction(db, async (transaction) => {
+    transaction.set(draftRef, {
+      vendorId,
+      vendorName: vendorName.trim(),
+      reference: '',
+      notes: '',
+      items: [],
+      totalCost: 0,
+      status: 'draft',
+      createdBy,
+      createdByName,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      updatedBy: createdBy,
+      updatedByName: createdByName,
+    });
+  });
+  return draftRef.id;
+};
+
+// Autosave path for the editor. It is a no-op when the draft vanished or was
+// already completed, which protects against a stale autosave landing after a
+// manager finalized or cancelled the draft elsewhere.
+export const savePurchaseDraft = async (
+  draftId: string,
+  input: PurchaseDraftInput,
+  updatedBy: string,
+  updatedByName: string,
+) => {
+  const draftRef = doc(db, 'purchaseDrafts', draftId);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(draftRef);
+    if (!snapshot.exists()) return;
+    const status = snapshot.data().status as PurchaseDraftStatus | undefined;
+    if (status === 'finalized' || status === 'cancelled') return;
+    transaction.update(draftRef, {
+      vendorId: input.vendorId,
+      vendorName: input.vendorName.trim(),
+      reference: input.reference,
+      notes: input.notes,
+      items: input.items,
+      totalCost: totalOf(input.items),
+      updatedAt: new Date(),
+      updatedBy,
+      updatedByName,
+    });
+  });
+};
+
+export const submitPurchaseDraft = async (
+  draftId: string,
+  submittedBy: string,
+  submittedByName: string,
+) => {
+  const draftRef = doc(db, 'purchaseDrafts', draftId);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(draftRef);
+    if (!snapshot.exists()) throw new Error('This purchase draft no longer exists.');
+    const draft = snapshot.data();
+    if (draft.status === 'finalized') throw new Error('This draft has already been finalized.');
+    if (draft.status === 'cancelled') throw new Error('This draft was cancelled.');
+    assertPurchaseReady((draft.items || []) as PurchaseLine[], draft.vendorId);
+    transaction.update(draftRef, {
+      status: 'pending_review',
+      submittedBy,
+      submittedByName,
+      submittedAt: new Date(),
+      updatedAt: new Date(),
+      updatedBy: submittedBy,
+      updatedByName: submittedByName,
+    });
+  });
+};
+
+// Applies a draft to inventory and records the matching receipt in one
+// transaction, then links the two documents together.
+export const finalizePurchaseDraft = async (
+  draftId: string,
+  finalizedBy: string,
+  finalizedByName: string,
+) => {
+  const draftRef = doc(db, 'purchaseDrafts', draftId);
+  const purchaseRef = doc(collection(db, 'purchases'));
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(draftRef);
+    if (!snapshot.exists()) throw new Error('This purchase draft no longer exists.');
+    const draft = snapshot.data();
+    if (draft.status === 'finalized') throw new Error('This draft has already been finalized.');
+    if (draft.status === 'cancelled') throw new Error('This cancelled draft cannot be finalized.');
+    const items = (draft.items || []) as PurchaseLine[];
+    assertPurchaseReady(items, draft.vendorId);
+
+    await applyReceiptToInventory(transaction, items);
+
+    transaction.set(purchaseRef, {
+      vendorId: draft.vendorId,
+      vendorName: String(draft.vendorName || '').trim(),
+      supplier: String(draft.vendorName || '').trim(),
+      reference: String(draft.reference || '').trim(),
+      notes: String(draft.notes || '').trim(),
+      items,
+      totalCost: totalOf(items),
+      receivedBy: finalizedBy,
+      receivedByName: finalizedByName,
+      receivedAt: new Date(),
+      status: 'received',
+      draftId,
+      draftedBy: draft.createdBy || null,
+      draftedByName: draft.createdByName || null,
+    });
+    transaction.update(draftRef, {
+      status: 'finalized',
+      finalizedBy,
+      finalizedByName,
+      finalizedAt: new Date(),
+      purchaseId: purchaseRef.id,
+      updatedAt: new Date(),
+      updatedBy: finalizedBy,
+      updatedByName: finalizedByName,
+    });
+  });
+  return purchaseRef.id;
+};
+
+export const cancelPurchaseDraft = async (
+  draftId: string,
+  cancelledBy: string,
+  cancelledByName: string,
+) => {
+  const draftRef = doc(db, 'purchaseDrafts', draftId);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(draftRef);
+    if (!snapshot.exists()) return;
+    if (snapshot.data().status === 'finalized') throw new Error('A finalized draft cannot be cancelled.');
+    transaction.update(draftRef, {
+      status: 'cancelled',
+      cancelledBy,
+      cancelledByName,
+      cancelledAt: new Date(),
+      updatedAt: new Date(),
+      updatedBy: cancelledBy,
+      updatedByName: cancelledByName,
+    });
+  });
+};
+
+export const deletePurchaseDraft = async (draftId: string) => {
+  const draftRef = doc(db, 'purchaseDrafts', draftId);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(draftRef);
+    if (!snapshot.exists()) return;
+    if (snapshot.data().status === 'finalized') throw new Error('A finalized draft is kept for the audit trail.');
+    transaction.delete(draftRef);
+  });
 };
 
 export const revisePurchase = async (

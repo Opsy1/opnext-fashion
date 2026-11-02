@@ -65,7 +65,7 @@ export const Orders = () => {
   const notifySeller = async (order: any) => {
     const orderLink = `${window.location.origin}/orders/${encodeURIComponent(order.id)}`;
     const message = `*New order request for confirmation*\n\nOrder reference: #${getOrderReference(order.id)}\nBusiness: ${order.businessName || '—'}\nCustomer: ${order.customerName || user?.displayName || user?.email || 'Customer'}\n${order.transferName ? `Transfer name: ${order.transferName}\n` : ''}Account paid into: ${order.paymentBankName || '—'} · ${order.paymentAccountNumber || '—'}\nOrder details: ${orderLink}`;
-    const whatsappUrl = `https://wa.me/2348157332883?text=${encodeURIComponent(message)}`;
+    const whatsappUrl = `https://wa.me/2347088796924?text=${encodeURIComponent(message)}`;
     const whatsappWindow = window.open(whatsappUrl, '_blank');
 
     try {

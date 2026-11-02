@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup, updateProfile } from 'firebase/auth';
 import { getFirestore, doc, initializeFirestore, setDoc } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
@@ -45,7 +45,7 @@ export const storage = getStorage(
 export const storagePathPrefix: string =
   (import.meta.env.VITE_STORAGE_PATH_PREFIX as string | undefined)?.trim() || 'demo';
 
-export const functions = getFunctions(app);
+export const functions = getFunctions(app, 'europe-west1');
 export const googleProvider = new GoogleAuthProvider();
 
 export const loginWithEmail = async (email: string, password: string) => {
@@ -98,6 +98,11 @@ export const loginWithGoogle = async () => {
     console.error("Error signing in with Google", error);
     throw error;
   }
+};
+
+export const updateUserProfile = async (fullName: string) => {
+  if (!auth.currentUser) return;
+  await updateProfile(auth.currentUser, { displayName: fullName });
 };
 
 export const logout = async () => {

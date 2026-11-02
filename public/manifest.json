@@ -1,7 +1,7 @@
 {
-  "name": "Opnext Style",
-  "short_name": "Opnext Style",
-  "description": "Shop Opnext Style online.",
+  "name": "Lamlad Store",
+  "short_name": "Lamlad Store",
+  "description": "Shop Lamlad Store online.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -9,7 +9,7 @@
   "theme_color": "#111827",
   "icons": [
     {
-      "src": "https://i.postimg.cc/6qp3stQK/Opnext-Style2.png",
+      "src": "https://i.postimg.cc/P5qfGq1R/Lamlad-Logo.png",
       "sizes": "192x192 512x512",
       "type": "image/png",
       "purpose": "any"

@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 
 export const WhatsAppCommunity = () => {
   // Replace this with the actual WhatsApp group link
-  const WHATSAPP_LINK = "https://chat.whatsapp.com/HL1phG95KJhDpJZuAPtz7v";
+  const WHATSAPP_LINK = "https://chat.whatsapp...com/HL1phG95KJhDpJZuAPtz7v";
 
   return (
     <AnimatePresence>

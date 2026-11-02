@@ -110,19 +110,25 @@ service cloud.firestore {
 
     // Users collection rules
     match /users/{userId} {
-      // Users can read their own document
-      allow read: if isAuthenticated() && request.auth.uid == userId;
+      // Users can read and maintain their own profile document.
+      allow read, create, update: if isAuthenticated() && request.auth.uid == userId;
       
-      // Users can update their own document
-      allow update: if isAuthenticated() && request.auth.uid == userId;
-      
-      // Only admins can create/delete user documents
-      allow create, delete: if isAdmin();
+      // Only admins can delete user documents
+      allow delete: if isAdmin();
     }
 
     // Each signed-in customer can sync only their own cart across devices.
     match /carts/{userId} {
       allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Purchase drafts are shared across managers so a draft prepared by one
+    // operator can be reviewed and finalized by another. Drafts never affect
+    // inventory until they are finalized into a `purchases` receipt.
+    match /purchaseDrafts/{draftId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.createdBy == request.auth.uid;
+      allow update, delete: if isAdmin();
     }
   }
 }

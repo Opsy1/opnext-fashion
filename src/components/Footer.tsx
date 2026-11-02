@@ -7,6 +7,7 @@ import {
   Facebook,
   Mail,
   Phone,
+  MessageCircle,
   MapPin,
   ShoppingBag
 } from 'lucide-react';
@@ -24,12 +25,12 @@ export function Footer() {
             <Link to="/" className="flex items-center gap-3 mb-4 group">
               <div className="h-14 w-14 overflow-hidden rounded-2xl bg-gray-50 flex items-center justify-center border border-gray-100/50 group-hover:border-gray-200 transition-colors">
                 <img 
-                  src="https://i.postimg.cc/6qp3stQK/Opnext-Style2.png" 
+                  src="https://i.postimg.cc/P5qfGq1R/Lamlad-Logo.png"
                   alt="Logo" 
                   className="h-full w-full object-cover scale-[] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
                 />
               </div>
-               <span className="font-bold text-xl tracking-tight group-hover:text-black transition-colors">Opnext Style</span>
+                <span className="font-bold text-xl tracking-tight group-hover:text-black transition-colors">Lamlad Store</span>
             </Link>
             <p className="text-gray-500 text-sm leading-relaxed mb-6">
               Curated fashion for the modern individual. We bring you the best styles, premium quality, and effortless elegance.
@@ -61,27 +62,34 @@ export function Footer() {
               <li className="flex items-start gap-3 text-sm text-gray-500">
                 <Mail className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
-                  {/* INSTRUCTION FOR USER: Change this email to your real contact email */}
-                  <a href="opnextstyle@gmail.com" className="hover:text-black transition-colors">
-                    opnextstyle@gmail.com
+                  <a href="mailto:lamladstore7@gmail.com" className="hover:text-black transition-colors">
+                    lamladstore7@gmail.com
                   </a>
                 </span>
               </li>
               <li className="flex items-start gap-3 text-sm text-gray-500">
                 <Phone className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
-                  {/* INSTRUCTION FOR USER: Change this phone number */}
-                  <a href="tel:+2348157332882" className="hover:text-black transition-colors">
-                    +234-815-733-2883
+                  <a href="tel:+2349032353376" className="hover:text-black transition-colors">
+                    0903 235 3376
                   </a>
+                  <span className="block text-xs text-gray-400">Calling</span>
+                </span>
+              </li>
+              <li className="flex items-start gap-3 text-sm text-gray-500">
+                <MessageCircle className="h-4 w-4 mt-0.5 shrink-0" />
+                <span>
+                  <a href="https://wa.me/2347088796924" target="_blank" rel="noopener noreferrer" className="hover:text-black transition-colors">
+                    0708 879 6924
+                  </a>
+                  <span className="block text-xs text-gray-400">WhatsApp</span>
                 </span>
               </li>
               <li className="flex items-start gap-3 text-sm text-gray-500">
                 <MapPin className="h-4 w-4 mt-0.5 shrink-0" />
                 <span>
                   {/* INSTRUCTION FOR USER: Change this to your real address */}
-                  Opposite Naomi Hospital, Inside<br />
-                  Lamlad Stores, Oke-Paadi<br/>Ogunpa Market Ibadan, Nigeria.<br />
+                  3 Story building, Shop 5 & 6 Ground Floor, Adjacent to Naomi Hospital, Oke-Paadi, Ogunpa Market Ibadan, Nigeria.
                   
                 </span>
               </li>
@@ -91,7 +99,7 @@ export function Footer() {
           {/* Social Media Links */}
           <div>
             <h3 className="font-semibold text-gray-900 mb-4 uppercase text-xs tracking-wider">Follow Us</h3>
-            <p className="text-sm text-gray-500 mb-4">Stay updated with our latest collections and news.</p>
+            <p className="text-sm text-gray-500 mb-4">Stay updated with our latest collections.</p>
             <div className="flex items-center gap-4">
               {/* 
                 INSTRUCTION FOR USER: 
@@ -99,7 +107,7 @@ export function Footer() {
                 Example: href="https://instagram.com/yourbrand" 
               */}
               <a
-                href="https://www.instagram.com/opnextstyle/"
+                href="https://www.instagram.com/opnexstyle../"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="bg-gray-50 p-2.5 rounded-full text-gray-600 hover:bg-black hover:text-white transition-all transform hover:scale-110"
@@ -108,7 +116,7 @@ export function Footer() {
                 <Instagram className="h-4 w-4" />
               </a>
               <a
-                href="https://www.tiktok.com/@opnextstyle?is_from_webapp=1&sender_device=pc"
+                href="https://www.tiktok.com/@opnextstyle..?is_from_webapp=1&sender_device=pc"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="bg-gray-50 p-2.5 rounded-full text-gray-600 hover:bg-black hover:text-white transition-all transform hover:scale-110"
@@ -125,7 +133,7 @@ export function Footer() {
 
         <div className="pt-8 border-t border-gray-100 flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="text-xs text-gray-400">
-             &copy; {new Date().getFullYear()} Opnext Style. All rights reserved.
+             &copy; {new Date().getFullYear()} Lamlad Store. All rights reserved.
           </p>
           <div className="flex gap-4 text-xs text-gray-400">
             <Link to="#" className="hover:text-gray-900 transition-colors">Privacy Policy</Link>

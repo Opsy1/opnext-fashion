@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, addDoc, deleteDoc, doc, runTransaction, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, getDocs, addDoc, deleteDoc, deleteField, doc, runTransaction, updateDoc, writeBatch } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { auth, db, storage, storagePathPrefix } from '../lib/firebase';
 import { Product, ProductVariation, ProductVariant } from '../types';
@@ -10,7 +10,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/dialog';
-import { Plus, Pencil, Trash2, Box, Tag, RefreshCw, ClipboardList, BarChart3, TrendingUp, ShoppingCart, CreditCard, Users, LayoutDashboard, Truck, Store, Menu, X, Eye, Landmark, Power, Share2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Pencil, Trash2, Box, Tag, RefreshCw, ClipboardList, BarChart3, TrendingUp, ShoppingCart, CreditCard, Users, LayoutDashboard, Truck, Store, Menu, X, Eye, Landmark, Power, Share2, ChevronLeft, ChevronRight, ChevronDown, Search, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { getImageViewerPath } from '../lib/utils';
 import { AdminOperations } from '../components/AdminOperations';
@@ -18,12 +18,14 @@ import { AdminNotifications } from '../components/AdminNotifications';
 import { getVariantLabel, normalizeProduct } from '../lib/products';
 import { categoryDocumentId, normalizeCategoryName } from '../lib/categories';
 
-type AdminSection = 'overview' | 'orders' | 'inventory' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
+type AdminSection = 'overview' | 'orders' | 'inventory' | 'categories' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
 
 export const Admin = () => {
   const { user, isAdmin, canAccessAdmin, canSell } = useAuth();
   const [activeTab, setActiveTab] = useState<AdminSection>(canAccessAdmin && !isAdmin ? 'orders' : 'overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [openGroup, setOpenGroup] = useState<string | null>(isAdmin ? 'Workspace' : canSell ? 'Store operations' : 'Fulfillment');
+  const [inventorySearch, setInventorySearch] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
   const [purchaseCosts, setPurchaseCosts] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -86,7 +88,7 @@ export const Admin = () => {
           const selection = currentShareImageSelections[index];
           const params = new URLSearchParams({ productId: currentShareProduct.id, imageUrl: selection.imageUrl });
           if (selection.variantId) params.set('variantId', selection.variantId);
-          const response = await fetch(`https://us-central1-opnext-fashion.cloudfunctions.net/shareProductImage?${params.toString()}`, {
+          const response = await fetch(`https://europe-west1-lamlastore.cloudfunctions.net/shareProductImage?${params.toString()}`, {
             headers: { Authorization: `Bearer ${token}` },
           });
           if (!response.ok) throw new Error((await response.text()) || 'Could not load an in-stock product photo.');
@@ -146,10 +148,61 @@ export const Admin = () => {
     ? product.variants.every((variant) => Number(variant.stock) <= 0)
     : (product.hasOwnProperty('isAvailable') ? !product.isAvailable : product.stock === 0)).length;
 
+  const inventoryQuery = inventorySearch.trim().toLowerCase();
+  const filteredProducts = inventoryQuery
+    ? products.filter((product) => {
+      const haystack = [
+        product.id,
+        product.name,
+        product.description,
+        product.category,
+        product.status,
+        product.price,
+        product.costPrice,
+        product.stock,
+        ...(product.variationAttributes || []),
+        ...(product.variants || []).flatMap((variant) => [
+          variant.id,
+          variant.label,
+          variant.stock,
+          getVariantLabel(variant, product.variationAttributes),
+          ...Object.values(variant.attributes || {}),
+        ]),
+      ]
+        .filter((value) => value !== undefined && value !== null)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(inventoryQuery);
+    })
+    : products;
+
+  const exportInventory = () => {
+    const columns = ['Product', 'Description', 'Category', 'Status', 'Cost', 'Selling price', 'Margin', 'Variation lines', 'Variants / SKUs'];
+    const rows = products.map((product) => {
+      const unitCost = purchaseCosts[product.id] ?? product.costPrice;
+      const margin = unitCost === undefined ? '' : product.price - unitCost;
+      const status = !product.variants?.length
+        ? 'Variation setup needed'
+        : product.status === 'inactive'
+          ? 'Inactive'
+          : (product.variants.some((variant) => Number(variant.stock) > 0) ? 'In stock' : 'Out of stock');
+      const variants = (product.variants || []).map((variant) => `${getVariantLabel(variant, product.variationAttributes)} (${Number(variant.stock) || 0})`).join('; ');
+      return [product.name, product.description || '', product.category || '', status, unitCost ?? '', product.price ?? '', margin, product.variants?.length || 0, variants];
+    });
+    const csv = [columns, ...rows].map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `inventory-${new Date().toISOString().slice(0, 10)}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
   const [formData, setFormData] = useState({
     name: '',
     description: '',
     price: '',
+    costPrice: '',
     imageUrl: '',
     images: [] as string[],
     category: '',
@@ -185,6 +238,9 @@ export const Admin = () => {
         getDocs(collection(db, 'categories')),
       ]);
       const productsData = querySnapshot.docs.map((snapshot) => normalizeProduct(snapshot.id, snapshot.data() as any));
+      // Show the newest items first so freshly added products are easy to spot.
+      const createdAtValue = (value: any) => value?.toDate ? value.toDate().getTime() : new Date(value || 0).getTime();
+      productsData.sort((left, right) => createdAtValue(right.createdAt) - createdAtValue(left.createdAt));
       setCategories(categorySnapshot.docs.map((snapshot) => ({ id: snapshot.id, name: String(snapshot.data().name || '') })).filter((entry) => entry.name).sort((left, right) => left.name.localeCompare(right.name)));
       setProducts(productsData);
     } catch (error: any) {
@@ -333,25 +389,30 @@ export const Admin = () => {
     try {
       if (imageFiles.length > 0) {
         setUploadingImage(true);
-        try {
-          const uploadedUrls = await Promise.all(
-            imageFiles.map(async (file) => {
-              const imageRef = ref(storage, `${storagePathPrefix}/products/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`);
-              const snapshot = await uploadBytes(imageRef, file);
-              return await getDownloadURL(snapshot.ref);
-            })
-          );
-          finalImages = [...finalImages, ...uploadedUrls];
-        } catch (uploadError: any) {
-          console.error("Storage upload error:", uploadError);
-          setUploadingImage(false);
-          toast.error(`Image upload failed: ${uploadError?.message || String(uploadError)}`);
-          return;
+        const uploadResults = await Promise.allSettled(
+          imageFiles.map(async (file) => {
+            const imageRef = ref(storage, `${storagePathPrefix}/products/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`);
+            const snapshot = await uploadBytes(imageRef, file);
+            return await getDownloadURL(snapshot.ref);
+          })
+        );
+        const uploadedUrls = uploadResults
+          .filter((result): result is PromiseFulfilledResult<string> => result.status === 'fulfilled')
+          .map((result) => result.value);
+        const failedUploads = uploadResults.length - uploadedUrls.length;
+        if (failedUploads > 0) {
+          console.error('Storage upload errors:', uploadResults.filter((result) => result.status === 'rejected'));
+          if (uploadedUrls.length === 0) {
+            toast.error(`Image upload failed for all ${failedUploads} image(s). Check your connection and try again.`);
+            return;
+          }
+          toast.warning(`${failedUploads} image(s) failed to upload and were skipped. The product will save with the remaining images.`);
         }
+        finalImages = [...finalImages, ...uploadedUrls];
       }
 
       setUploadingImage(true);
-      const variantsWithImages = await Promise.all(formData.variants.map(async (variant) => {
+      const variantUploadResults = await Promise.allSettled(formData.variants.map(async (variant) => {
         const imageFile = variantImageFiles[variant.id];
         let imageUrl = variant.imageUrl || '';
         if (imageFile) {
@@ -361,6 +422,12 @@ export const Admin = () => {
         }
         return { ...variant, imageUrl };
       }));
+      const variantsWithImages = variantUploadResults.flatMap((result, index) => {
+        if (result.status === 'fulfilled') return [result.value];
+        console.error(`Variation photo upload failed for line ${index + 1}:`, result.reason);
+        toast.warning(`A variation photo failed to upload. Line ${index + 1} will save without its new photo.`);
+        return [{ ...formData.variants[index], imageUrl: formData.variants[index].imageUrl || '' }];
+      });
 
       // The product image is optional. When none is provided, fall back to the
       // first variation photo so the product still has a cover image wherever
@@ -372,9 +439,16 @@ export const Admin = () => {
         finalImages = [finalImageUrl];
       }
 
+      const costPriceDraft = formData.costPrice.trim();
+      const parsedCostPrice = costPriceDraft === '' ? null : Number(costPriceDraft);
+      if (parsedCostPrice !== null && (!Number.isFinite(parsedCostPrice) || parsedCostPrice < 0)) {
+        toast.error('Cost price must be a number that is zero or greater.');
+        return;
+      }
+
       const productData = {
         name: formData.name,
-        description: formData.description,
+        description: formData.description.trim() || formData.name.trim(),
         price: parseFloat(formData.price),
         imageUrl: finalImageUrl,
         images: finalImages,
@@ -386,20 +460,28 @@ export const Admin = () => {
         createdAt: editingProduct ? (editingProduct.createdAt || Date.now()) : Date.now(),
         variationAttributes: normalizedAttributes,
         variations: [],
+        ...(parsedCostPrice === null ? {} : { costPrice: parsedCostPrice }),
         variants: variantsWithImages.map((variant) => ({
           id: variant.id || crypto.randomUUID(),
           attributes: Object.fromEntries(normalizedAttributes.map((attribute) => [attribute, variant.attributes[attribute].trim()])),
           label: getVariantLabel({ ...variant, attributes: variant.attributes }, normalizedAttributes),
           stock: variant.stock,
-          imageUrl: variant.imageUrl || finalImageUrl,
+          imageUrl: variant.imageUrl || '',
+          ...(variant.costPrice === undefined || variant.costPrice === null ? {} : { costPrice: variant.costPrice }),
         }))
       };
 
       if (editingProduct) {
         const productRef = doc(db, 'products', editingProduct.id);
+        const protectedImageUrls = new Set<string>();
         await runTransaction(db, async (transaction) => {
           const snapshot = await transaction.get(productRef);
           if (!snapshot.exists()) throw new Error('This product no longer exists. Refresh inventory and try again.');
+          const rawVariants = Array.isArray(snapshot.data().variants) ? snapshot.data().variants : [];
+          for (const rawVariant of rawVariants) {
+            const variantImageUrl = rawVariant?.imageUrl;
+            if (typeof variantImageUrl === 'string' && variantImageUrl) protectedImageUrls.add(variantImageUrl);
+          }
           const currentVariants = normalizeProduct(editingProduct.id, snapshot.data() as any).variants || [];
           const submittedIds = new Set(productData.variants.map((variant) => variant.id));
           for (const current of currentVariants) {
@@ -429,6 +511,7 @@ export const Admin = () => {
             : 0;
           transaction.update(productRef, {
             ...productData,
+            costPrice: parsedCostPrice === null ? deleteField() : parsedCostPrice,
             variants,
             variationAttributes: normalizedAttributes,
             variations: [],
@@ -437,8 +520,14 @@ export const Admin = () => {
           });
         });
 
-        // Delete images from storage that were removed during edit
+        // Delete images from storage that were removed during edit. Never delete
+        // a URL a variation still references (its own SKU photo, or a legacy
+        // stamped cover) so variation images cannot be corrupted by gallery cleanup.
+        for (const variant of productData.variants) {
+          if (variant.imageUrl) protectedImageUrls.add(variant.imageUrl);
+        }
         for (const url of imagesToDelete) {
+          if (protectedImageUrls.has(url)) continue;
           if (url.includes('firebasestorage.googleapis.com')) {
             try {
               const imageRef = ref(storage, url);
@@ -523,6 +612,7 @@ export const Admin = () => {
       name: product.name,
       description: product.description,
       price: product.price.toString(),
+      costPrice: product.costPrice === undefined || product.costPrice === null ? '' : String(product.costPrice),
       imageUrl: product.imageUrl,
       images: product.images && product.images.length > 0 ? product.images : (product.imageUrl ? [product.imageUrl] : []),
       category: product.category,
@@ -544,6 +634,7 @@ export const Admin = () => {
       name: '',
       description: '',
       price: '',
+      costPrice: '',
       imageUrl: '',
       images: [],
       category: '',
@@ -575,6 +666,7 @@ export const Admin = () => {
     {
       label: 'Stock control', items: [
         { id: 'inventory' as AdminSection, label: 'Items & Inventory', icon: Box },
+        { id: 'categories' as AdminSection, label: 'Product Categories', icon: Tag },
         { id: 'purchases' as AdminSection, label: 'Purchases', icon: Truck },
         { id: 'vendors' as AdminSection, label: 'Vendors', icon: Store },
       ]
@@ -602,20 +694,23 @@ export const Admin = () => {
       <aside id="admin-sidebar" className={`fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white transition-transform duration-200 md:sticky md:top-0 md:z-auto md:h-screen md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex h-20 items-center gap-3 border-b border-gray-100 px-5">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-100 bg-white p-1">
-            <img src="https://i.postimg.cc/6qp3stQK/Opnext-Style2.png" alt="Opnext Style logo" className="h-full w-full object-contain" />
+            <img src="https://i.postimg.cc/P5qfGq1R/Lamlad-Logo.png" alt="Lamlad Store logo" className="h-full w-full object-contain" />
           </div>
-          <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-gray-900">Opnext Style</p><p className="truncate text-xs text-gray-500">{isAdmin ? 'Manager workspace' : 'Store operations'}</p></div>
+          <div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-gray-900">Lamlad Store</p><p className="truncate text-xs text-gray-500">{isAdmin ? 'Manager workspace' : 'Store operations'}</p></div>
           <button type="button" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} className="-mr-2 p-2 text-gray-500 hover:text-gray-900 md:hidden"><X className="h-5 w-5" /></button>
         </div>
         <nav aria-label="Admin sections" className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
-          {navigationGroups.map((group) => <div key={group.label}>
-            <p className="px-3 pb-2 text-[11px] font-semibold uppercase text-gray-400">{group.label}</p>
-            <div className="space-y-1">{group.items.map((item) => {
+          {navigationGroups.map((group) => {
+            const isCollapsed = openGroup !== group.label;
+            return <div key={group.label}>
+            <button type="button" onClick={() => setOpenGroup((current) => (current === group.label ? null : group.label))} aria-expanded={!isCollapsed} className="flex w-full items-center justify-between rounded-md px-3 pb-2 text-[11px] font-semibold uppercase text-gray-400 transition-colors hover:text-gray-600"><span>{group.label}</span><ChevronDown className={`h-3.5 w-3.5 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} /></button>
+            {!isCollapsed && <div className="space-y-1">{group.items.map((item) => {
               const Icon = item.icon;
               const isUnavailable = unavailableSections.includes(item.id);
               return <button key={item.id} type="button" onClick={() => { setActiveTab(item.id); setSidebarOpen(false); }} aria-current={activeTab === item.id ? 'page' : undefined} aria-disabled={isUnavailable || undefined} className={`flex min-h-10 w-full items-center gap-3 rounded-md px-3 text-left text-sm transition-colors ${activeTab === item.id ? 'bg-gray-900 font-semibold text-white' : isUnavailable ? 'text-gray-400 hover:bg-gray-50 hover:text-gray-600' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'}`}><Icon className="h-4 w-4 shrink-0" /><span className="flex-1">{item.label}</span>{isUnavailable && <span className="text-[10px]">Soon</span>}</button>;
-            })}</div>
-          </div>)}
+            })}</div>}
+          </div>;
+          })}
         </nav>
         <div className="border-t border-gray-100 p-4"><p className="truncate text-xs font-medium text-gray-700">{user.email}</p><p className="mt-1 text-[11px] text-gray-400">Signed in · {isAdmin ? 'Manager' : 'Attendant'}</p></div>
       </aside>
@@ -710,28 +805,37 @@ export const Admin = () => {
             </div>
           </div>}
 
+          {/* Product Categories Section */}
+          {isAdmin && activeTab === 'categories' && <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
+            <div className="mb-4"><h2 className="text-xl font-bold text-gray-900">Product Categories</h2><p className="mt-1 text-sm text-gray-500">Create, rename, and remove the categories products are filed under. Renaming a category updates every product assigned to it, and a category can only be deleted while no products use it.</p></div>
+            <form onSubmit={saveCategory} className="flex flex-col gap-3 sm:flex-row">
+              <Input value={categoryDraft} onChange={(event) => setCategoryDraft(event.target.value)} placeholder={editingCategoryId ? 'Edit category name' : 'New category name'} aria-label={editingCategoryId ? 'Edit category name' : 'New category name'} maxLength={60} required />
+              <Button type="submit" disabled={savingCategory || !categoryDraft.trim()} className="shrink-0 bg-black text-white hover:bg-gray-800">{editingCategoryId ? <Pencil className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}{savingCategory ? 'Saving…' : editingCategoryId ? 'Save category' : 'Create category'}</Button>
+              {editingCategoryId && <Button type="button" variant="outline" disabled={savingCategory} onClick={cancelCategoryEdit}>Cancel</Button>}
+            </form>
+            <div className="mt-4 divide-y divide-gray-100">{categories.length ? categories.map((category) => <div key={category.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5"><span className="text-sm font-medium text-gray-800">{category.name}</span><div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={savingCategory} onClick={() => editCategory(category)}><Pencil className="mr-2 h-3.5 w-3.5" />Edit</Button><Button type="button" variant="outline" size="sm" disabled={savingCategory} onClick={() => void deleteCategory(category)} className="text-red-700 hover:text-red-800"><Trash2 className="mr-2 h-3.5 w-3.5" />Delete</Button></div></div>) : <span className="py-2 text-sm text-amber-700">Create a category before adding products.</span>}</div>
+          </section>}
+
           {/* Inventory Table Section */}
           {isAdmin && activeTab === 'inventory' && <>
-            <section className="mb-5 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
-              <div className="mb-4"><h2 className="text-lg font-bold text-gray-900">Product categories</h2><p className="mt-1 text-sm text-gray-500">Rename a category to update every product assigned to it. A category can only be deleted while no products use it.</p></div>
-              <form onSubmit={saveCategory} className="flex flex-col gap-3 sm:flex-row">
-                <Input value={categoryDraft} onChange={(event) => setCategoryDraft(event.target.value)} placeholder={editingCategoryId ? 'Edit category name' : 'New category name'} aria-label={editingCategoryId ? 'Edit category name' : 'New category name'} maxLength={60} required />
-                <Button type="submit" disabled={savingCategory || !categoryDraft.trim()} className="shrink-0 bg-black text-white hover:bg-gray-800">{editingCategoryId ? <Pencil className="mr-2 h-4 w-4" /> : <Plus className="mr-2 h-4 w-4" />}{savingCategory ? 'Saving…' : editingCategoryId ? 'Save category' : 'Create category'}</Button>
-                {editingCategoryId && <Button type="button" variant="outline" disabled={savingCategory} onClick={cancelCategoryEdit}>Cancel</Button>}
-              </form>
-              <div className="mt-4 divide-y divide-gray-100">{categories.length ? categories.map((category) => <div key={category.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5"><span className="text-sm font-medium text-gray-800">{category.name}</span><div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={savingCategory} onClick={() => editCategory(category)}><Pencil className="mr-2 h-3.5 w-3.5" />Edit</Button><Button type="button" variant="outline" size="sm" disabled={savingCategory} onClick={() => void deleteCategory(category)} className="text-red-700 hover:text-red-800"><Trash2 className="mr-2 h-3.5 w-3.5" />Delete</Button></div></div>) : <span className="py-2 text-sm text-amber-700">Create a category before adding products.</span>}</div>
-            </section>
             <div className="bg-white rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
               <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row justify-between items-center bg-white gap-4">
-                <div>
+                <div className="w-full sm:flex-1">
                   <h2 className="text-xl font-bold text-gray-900">Product Inventory</h2>
                   <p className="text-sm text-gray-500 mt-1">Manage all your products, pricing, and stock.</p>
+                  <div className="relative mt-3 max-w-md">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <Input value={inventorySearch} onChange={(event) => setInventorySearch(event.target.value)} placeholder="Search products, categories, SKUs…" aria-label="Search inventory" className="h-10 rounded-full border-gray-200 pl-9 pr-9" />
+                    {inventorySearch && <button type="button" aria-label="Clear search" onClick={() => setInventorySearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1 text-gray-400 hover:text-gray-700"><X className="h-4 w-4" /></button>}
+                  </div>
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <Button type="button" variant="outline" size="sm" onClick={() => setShareSelectedIds(products.filter((product) => product.status !== 'inactive' && (product.variants?.some((variant) => Number(variant.stock) > 0) || (!product.variants?.length && Number(product.stock) > 0))).map((product) => product.id))}>Select in stock</Button>
                     <Button type="button" variant="outline" size="sm" onClick={() => setShareSelectedIds([])} disabled={!shareSelectedIds.length}>Clear selection</Button>
                     {!!shareSelectedIds.length && <Button type="button" size="sm" onClick={openShareQueue} className="bg-emerald-700 text-white hover:bg-emerald-800"><Share2 className="mr-2 h-4 w-4" />Share {shareSelectedIds.length} selected</Button>}
                   </div>
                 </div>
+                <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:flex-row sm:items-center">
+                <Button type="button" variant="outline" onClick={exportInventory} className="h-11 rounded-full px-5"><Download className="mr-2 h-4 w-4" />Download CSV</Button>
                 <Dialog open={isDialogOpen} onOpenChange={(open) => {
                   setIsDialogOpen(open);
                   if (!open) resetForm();
@@ -742,7 +846,10 @@ export const Admin = () => {
                     </Button>
                   } />
 
-                  <DialogContent className="sm:max-w-[550px] rounded-3xl p-0 border-none shadow-2xl overflow-hidden">
+                  <DialogContent
+                    style={{ maxWidth: `min(calc(100vw - 2rem), ${Math.max(550, 430 + formData.variationAttributes.length * 150)}px)` }}
+                    className="rounded-3xl p-0 border-none shadow-2xl overflow-hidden"
+                  >
                     <DialogHeader className="p-6 pb-2">
                       <DialogTitle className="text-2xl font-bold text-gray-900">{editingProduct ? 'Edit Product' : 'Add New Product'}</DialogTitle>
                     </DialogHeader>
@@ -753,14 +860,21 @@ export const Admin = () => {
                           <Input id="name" name="name" value={formData.name} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="e.g. Minimalist Watch" />
                         </div>
                         <div className="space-y-2">
-                          <Label htmlFor="description" className="text-sm font-semibold text-gray-700">Description</Label>
-                          <Input id="description" name="description" value={formData.description} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="Product details..." />
+                          <Label htmlFor="description" className="text-sm font-semibold text-gray-700">Description <span className="font-normal text-gray-400">(optional)</span></Label>
+                          <Input id="description" name="description" value={formData.description} onChange={handleInputChange} className="h-11 rounded-xl bg-white" placeholder="Leave blank to use the product name" />
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                           <div className="space-y-2">
-                            <Label htmlFor="price" className="text-sm font-semibold text-gray-700">Price (₦)</Label>
+                            <Label htmlFor="price" className="text-sm font-semibold text-gray-700">Selling price (₦)</Label>
                             <Input id="price" name="price" type="number" step="0.01" min="0" value={formData.price} onChange={handleInputChange} required className="h-11 rounded-xl bg-white" placeholder="0.00" />
                           </div>
+                          <div className="space-y-2">
+                            <Label htmlFor="costPrice" className="text-sm font-semibold text-gray-700">Cost price (₦) <span className="font-normal text-gray-400">(optional)</span></Label>
+                            <Input id="costPrice" name="costPrice" type="number" step="0.01" min="0" value={formData.costPrice} onChange={handleInputChange} className="h-11 rounded-xl bg-white" placeholder="0.00" />
+                            <p className="text-xs text-gray-500">Last purchase cost. A new purchase will pre-fill with this amount.</p>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-4">
                           <div className="space-y-2">
                             <Label htmlFor="itemStatus" className="text-sm font-semibold text-gray-700">Catalog status</Label>
                             <select id="itemStatus" value={formData.status} onChange={(event) => setFormData((current) => ({ ...current, status: event.target.value as 'active' | 'inactive' }))} className="flex h-11 w-full items-center justify-between rounded-xl border border-input bg-white px-3 py-2 text-sm">
@@ -768,13 +882,13 @@ export const Admin = () => {
                               <option value="inactive">Inactive</option>
                             </select>
                           </div>
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="category" className="text-sm font-semibold text-gray-700">Category</Label>
-                          <select id="category" name="category" value={formData.category} onChange={handleInputChange} required className="h-11 w-full rounded-xl border border-input bg-white px-3 text-sm">
-                            <option value="">Choose a category</option>
-                            {categories.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}
-                          </select>
+                          <div className="space-y-2">
+                            <Label htmlFor="category" className="text-sm font-semibold text-gray-700">Category</Label>
+                            <select id="category" name="category" value={formData.category} onChange={handleInputChange} required className="h-11 w-full rounded-xl border border-input bg-white px-3 text-sm">
+                              <option value="">Choose a category</option>
+                              {categories.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}
+                            </select>
+                          </div>
                         </div>
                         <div className="space-y-3">
                           <div>
@@ -790,10 +904,10 @@ export const Admin = () => {
                             <Button type="button" variant="outline" disabled={!newAttributeName.trim() || formData.variationAttributes.some((entry) => entry.toLowerCase() === newAttributeName.trim().toLowerCase()) || formData.variants.some((variant) => variant.stock > 0)} onClick={() => { const attribute = newAttributeName.trim(); setFormData((prev) => ({ ...prev, variationAttributes: [...prev.variationAttributes, attribute], variants: prev.variants.map((variant) => ({ ...variant, attributes: { ...variant.attributes, [attribute]: '' } })) })); setNewAttributeName(''); }}><Plus className="mr-2 h-4 w-4" />Add attribute</Button>
                           </div>
                           {formData.variants.map((variant, index) => (
-                            <div key={variant.id || index} className="grid grid-cols-2 gap-3 rounded-xl border border-gray-200 bg-white p-3 sm:grid-cols-[repeat(auto-fit,minmax(130px,1fr))]">
-                              {formData.variationAttributes.map((attribute) => <div key={attribute} className="space-y-1"><Label className="text-xs text-gray-500">{attribute}</Label><Input value={variant.attributes?.[attribute] || ''} placeholder={`Enter ${attribute.toLowerCase()}`} disabled={!!editingProduct && Number(variant.stock) > 0} onChange={(event) => setFormData((prev) => ({ ...prev, variants: prev.variants.map((item, itemIndex) => itemIndex === index ? { ...item, attributes: { ...item.attributes, [attribute]: event.target.value } } : item) }))} /></div>)}
-                              <div className="space-y-1">
-                                <Label className="text-xs text-gray-500">SKU photo</Label>
+                            <div key={variant.id || index} className="flex flex-wrap items-start gap-3 rounded-xl border border-gray-200 bg-white p-3 sm:flex-nowrap">
+                              {formData.variationAttributes.map((attribute) => <div key={attribute} className="min-w-[140px] flex-1 space-y-1"><Label className="text-xs text-gray-500">{attribute}</Label><Input value={variant.attributes?.[attribute] || ''} placeholder={`Enter ${attribute.toLowerCase()}`} disabled={!!editingProduct && Number(variant.stock) > 0} onChange={(event) => setFormData((prev) => ({ ...prev, variants: prev.variants.map((item, itemIndex) => itemIndex === index ? { ...item, attributes: { ...item.attributes, [attribute]: event.target.value } } : item) }))} /></div>)}
+                              <div className="min-w-[180px] flex-1 space-y-1">
+                                <Label className="text-xs text-gray-500">SKU photo <span className="font-normal text-gray-400">(optional)</span></Label>
                                 <Input type="file" accept="image/*" onChange={(event) => {
                                   const file = event.target.files?.[0];
                                   if (file) setVariantImageFiles((current) => ({ ...current, [variant.id]: file }));
@@ -801,13 +915,13 @@ export const Admin = () => {
                                 {variant.imageUrl && !variantImageFiles[variant.id] && <img src={variant.imageUrl} alt={`${getVariantLabel(variant, formData.variationAttributes)} SKU`} className="mt-1 h-12 w-12 rounded border object-cover" />}
                                 {variantImageFiles[variant.id] && <p className="truncate text-xs text-emerald-700">{variantImageFiles[variant.id].name}</p>}
                               </div>
-                              <div className="space-y-1">
+                              <div className="min-w-[100px] flex-1 space-y-1">
                                 <Label className="text-xs text-gray-500">{editingProduct && !editingProduct.variants?.length && Number(editingProduct.stock) > 0 ? 'Allocate legacy units' : 'On hand'}</Label>
                                 {editingProduct && !editingProduct.variants?.length && Number(editingProduct.stock) > 0
                                   ? <Input type="number" min="0" step="1" value={variant.stock} onChange={(event) => setFormData((prev) => ({ ...prev, variants: prev.variants.map((item, itemIndex) => itemIndex === index ? { ...item, stock: Number(event.target.value) } : item) }))} />
                                   : <div className="flex h-10 items-center rounded-md border border-gray-200 bg-gray-50 px-3 text-sm font-semibold text-gray-700">{Number(variant.stock) || 0} units</div>}
                               </div>
-                              <Button type="button" variant="ghost" size="icon" aria-label="Remove variation" disabled={!!editingProduct && Number(variant.stock) > 0} onClick={() => setFormData((prev) => ({ ...prev, variants: prev.variants.filter((_, itemIndex) => itemIndex !== index) }))} className="h-10 w-10 text-red-500 hover:bg-red-50">
+                              <Button type="button" variant="ghost" size="icon" aria-label="Remove variation" disabled={!!editingProduct && Number(variant.stock) > 0} onClick={() => setFormData((prev) => ({ ...prev, variants: prev.variants.filter((_, itemIndex) => itemIndex !== index) }))} className="mt-5 h-10 w-10 shrink-0 text-red-500 hover:bg-red-50">
                                 <Trash2 className="h-4 w-4" />
                               </Button>
                             </div>
@@ -818,7 +932,7 @@ export const Admin = () => {
                         </div>
                         <div className="space-y-2">
                           <Label htmlFor="image" className="text-sm font-semibold text-gray-700">Product Images <span className="font-normal text-gray-400">(optional)</span></Label>
-                          <p className="text-xs text-gray-500">Leave this empty to use a variation photo as the product's cover image. Add photos here to show a gallery on the storefront.</p>
+                          <p className="text-xs text-gray-500">These images are a color reference gallery for customers to browse — they are not linked to variations. Leave empty to use the first variation photo as the product's cover image. Variations without their own SKU photo keep the gallery image on screen when selected.</p>
                           <div className="flex items-center gap-4">
                             <Input
                               id="image"
@@ -868,6 +982,7 @@ export const Admin = () => {
                     </div>
                   </DialogContent>
                 </Dialog>
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -904,12 +1019,22 @@ export const Admin = () => {
                           </div>
                         </TableCell>
                       </TableRow>
+                    ) : filteredProducts.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={8} className="text-center py-16">
+                          <div className="flex flex-col items-center justify-center text-gray-400">
+                            <Search className="h-12 w-12 mb-4 opacity-20" />
+                            <p className="text-gray-900 font-medium text-lg">No products match your search</p>
+                            <p className="text-sm mt-1">Try a different name, category, or SKU.</p>
+                          </div>
+                        </TableCell>
+                      </TableRow>
                     ) : (
-                      products.map((product) => {
+                      filteredProducts.map((product) => {
                         const unitCost = purchaseCosts[product.id] ?? product.costPrice;
                         const margin = unitCost === undefined ? null : product.price - unitCost;
                         return (
-                          <TableRow key={product.id} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors group">
+                          <TableRow key={product.id} onDoubleClick={() => setViewingProduct(product)} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors group cursor-pointer">
                             <TableCell className="px-3"><input type="checkbox" aria-label={`Select ${product.name} for WhatsApp`} checked={shareSelectedIds.includes(product.id)} onChange={(event) => setShareSelectedIds((selected) => event.target.checked ? [...selected, product.id] : selected.filter((id) => id !== product.id))} className="h-4 w-4 rounded border-gray-300 accent-emerald-700" /></TableCell>
                             <TableCell className="py-4 px-6">
                               <div className="flex items-center gap-4">

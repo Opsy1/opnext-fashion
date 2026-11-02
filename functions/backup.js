@@ -20,7 +20,14 @@ const contract = require('./backupContract');
 const SHEETS_WEBHOOK_URL = defineSecret('SHEETS_WEBHOOK_URL');
 const SHEETS_WEBHOOK_SECRET = defineSecret('SHEETS_WEBHOOK_SECRET');
 
-const REGION = 'us-central1';
+// Backup is inert until the two SHEETS_* secrets are attached in TRIGGER_OPTIONS
+// below and set in Secret Manager, so the store runs normally while the Google
+// Sheets mirror is being set up.
+function backupConfigured() {
+  return Boolean(SHEETS_WEBHOOK_URL.value() && SHEETS_WEBHOOK_SECRET.value());
+}
+
+const REGION = 'europe-west1';
 const PRODUCTION_DATABASE = '(default)';
 const REQUEST_TIMEOUT_MS = 15000;
 const MAX_ATTEMPTS = 3;
@@ -34,10 +41,11 @@ const PERMANENT_ERRORS = new Set([
   'invalid_payload',
 ]);
 
+// Global secrets are wired once the Sheets receiver (backup-receiver.gs) is in
+// place. Until then, backup triggers deploy and run but idle harmlessly.
 const TRIGGER_OPTIONS = {
   region: REGION,
   database: PRODUCTION_DATABASE,
-  secrets: [SHEETS_WEBHOOK_URL, SHEETS_WEBHOOK_SECRET],
   timeoutSeconds: 60,
   memory: '256MiB',
 };
@@ -95,6 +103,7 @@ async function sendRow(payload) {
 }
 
 async function backupRows(tabName, rows, sourceId) {
+  if (!backupConfigured()) return;
   const secret = SHEETS_WEBHOOK_SECRET.value();
   for (const row of rows) {
     const payload = {

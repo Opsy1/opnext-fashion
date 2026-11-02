@@ -1,9 +1,16 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { auth, db, logout } from '../lib/firebase';
 
 export type StaffRole = 'customer' | 'attendant' | 'manager';
+
+export interface UserProfile {
+  fullName?: string;
+  businessName?: string;
+  phoneNumber?: string;
+  [key: string]: unknown;
+}
 
 interface AuthContextType {
   user: User | null;
@@ -15,6 +22,8 @@ interface AuthContextType {
   canAccessAdmin: boolean;
   isAdmin: boolean;
   canSell: boolean;
+  profile: UserProfile | null;
+  accountName: string;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -28,10 +37,14 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<StaffRole>('customer');
   const [canSell, setCanSell] = useState(false);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
 
   useEffect(() => {
+    let unsubscribeProfile: (() => void) | undefined;
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
+      unsubscribeProfile?.();
+      unsubscribeProfile = undefined;
 
       if (currentUser) {
         const token = await currentUser.getIdTokenResult(true);
@@ -56,18 +69,33 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
         } catch (error) {
           console.error("Error saving user data to Firestore:", error);
         }
+        unsubscribeProfile = onSnapshot(doc(db, 'users', currentUser.uid), (snapshot) => {
+          setProfile(snapshot.exists() ? (snapshot.data() as UserProfile) : null);
+        }, (error) => {
+          console.error("Error loading user profile:", error);
+        });
       } else {
         setRole('customer');
         setCanSell(false);
+        setProfile(null);
       }
       setLoading(false);
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribeProfile?.();
+      unsubscribe();
+    };
   }, []);
 
   const isManager = user?.email === 'opefayemi1@gmail.com' || role === 'manager';
   const isAttendant = role === 'attendant';
+  const accountName = (
+    (profile?.fullName as string | undefined)?.trim() ||
+    (profile?.businessName as string | undefined)?.trim() ||
+    user?.displayName?.trim() ||
+    ''
+  );
   const value = {
     user,
     loading,
@@ -78,6 +106,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
     canAccessAdmin: isManager || isAttendant,
     isAdmin: isManager,
     canSell,
+    profile,
+    accountName,
   };
 
   return (

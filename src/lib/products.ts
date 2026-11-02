@@ -7,6 +7,13 @@ type ProductDocument = Omit<Product, 'id' | 'variants' | 'variationAttributes'> 
 
 export const normalizeProduct = (id: string, data: ProductDocument): Product => {
   const rawVariants = Array.isArray(data.variants) ? data.variants : [];
+  // Product gallery URLs are a color reference for customers, not variation
+  // photos. Older saves stamped the cover image onto image-less variations;
+  // treat any variant image that is also a gallery image as "no attached
+  // image" so those variations retain the current gallery image on click.
+  const galleryUrls = new Set(
+    [data.imageUrl, ...(Array.isArray(data.images) ? data.images : [])].filter(Boolean),
+  );
   const variants = rawVariants.map((variant, index) => {
     const attributes: Record<string, string> = Object.fromEntries(
       Object.entries(variant.attributes || {}).filter(([, value]) => typeof value === 'string' && value.trim()),
@@ -16,12 +23,13 @@ export const normalizeProduct = (id: string, data: ProductDocument): Product => 
       if (variant.size) attributes.Size = variant.size;
       if (Object.keys(attributes).length === 0 && variant.label) attributes.Option = variant.label;
     }
+    const ownImageUrl = typeof variant.imageUrl === 'string' && !galleryUrls.has(variant.imageUrl) ? variant.imageUrl : '';
     return {
       ...variant,
       id: variant.id || `${id}-variant-${index}`,
       attributes,
       stock: Math.max(0, Math.floor(Number(variant.stock) || 0)),
-      imageUrl: variant.imageUrl || data.imageUrl || '',
+      imageUrl: ownImageUrl,
     } as ProductVariant;
   });
 

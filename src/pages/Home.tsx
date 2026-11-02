@@ -156,13 +156,13 @@ export const Home = () => {
           <div className="max-w-2xl space-y-8">
             <div className="inline-flex items-center rounded-full border border-gray-200 bg-white/60 backdrop-blur-md px-4 py-2 text-sm font-medium text-gray-900 shadow-sm">
               <span className="flex h-2.5 w-2.5 rounded-full bg-green-500 mr-2.5 animate-pulse"></span>
-              The Opnext edit
+              The Lamlad edit
             </div>
             <h1 className="text-5xl md:text-7xl lg:text-8xl font-bold tracking-tighter text-gray-900 leading-[1.05]">
-              Elevate your <br /> everyday life.
+              Dress Sharp. <br /> Live Luxury.
             </h1>
             <p className="text-lg md:text-xl text-gray-700 font-light leading-relaxed max-w-xl">
-              Discover our curated collection of premium essentials designed to stand the test of time and enhance your daily routine.
+              Premium T-shirts, hoodies, joggers, baggy jeans, suits, chinos and more, at wholesale prices built for resellers and business owners. Authentic quality, delivered nationwide.
             </p>
             <div className="flex flex-col sm:flex-row gap-4 pt-6">
               <Button size="lg" className="bg-black text-white hover:bg-gray-800 rounded-full h-14 px-8 text-base shadow-xl shadow-black/10 transition-transform duration-300 hover:scale-[1.02]" onClick={() => navigate('/shop')}>
@@ -214,17 +214,14 @@ export const Home = () => {
       <div id="about" className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-24 border-t border-gray-100 mt-20">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-16 items-center">
           <div>
-            <h2 className="text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl mb-6">About Opnext Style</h2>
-            <p className="text-lg text-gray-600 max-w-2xl">
-              Founded on the principles of quality, simplicity, and modern elegance, Opnext Style is your premium destination for curated essentials.
-            </p>
+            <h2 className="text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl mb-6">About Lamlad Store</h2>
             <p className="text-lg text-gray-500 leading-relaxed mb-8">
-              We believe that fashion should be effortless but significant. Every piece in our collection is carefully selected to empower your everyday life, combining timeless aesthetics with contemporary trends.
+              We believe great style shouldn't cost a fortune. That's why every item is 100% authentic, premium in quality, and priced to give resellers and business owners the best wholesale value, with nationwide delivery straight to your doorstep.
             </p>
             <div className="grid grid-cols-2 gap-8 pt-4 border-t border-gray-100">
               <div>
-                <h4 className="text-2xl font-bold text-gray-900 mb-2">High Quality</h4>
-                <p className="text-sm text-gray-500">Premium materials crafted to stand the test of time.</p>
+                <h4 className="text-2xl font-bold text-gray-900 mb-2">Premium Quality</h4>
+                <p className="text-sm text-gray-500">100% authentic products crafted to look good and last long.</p>
               </div>
               <div>
                 <h4 className="text-2xl font-bold text-gray-900 mb-2">Sustainable</h4>

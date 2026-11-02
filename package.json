@@ -8,8 +8,8 @@
     "build": "vite build",
     "build:demo": "vite build --mode demo",
     "build:production": "vite build --mode production",
-    "deploy:demo": "npm run build:demo && firebase deploy --only hosting:demo,firestore,storage --project opnext-fashion",
-    "deploy:production": "npm run build:production && firebase deploy --only hosting:production,firestore,storage --project opnext-fashion",
+    "deploy:demo": "npm run build:demo && firebase deploy --only hosting:demo,firestore,storage --project lamlastore",
+    "deploy:production": "npm run build:production && firebase deploy --only hosting:production,firestore,storage --project lamlastore",
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit"

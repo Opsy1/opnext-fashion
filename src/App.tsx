@@ -14,6 +14,7 @@ import { Home } from './pages/Home';
 import { Shop } from './pages/Shop';
 import { Orders } from './pages/Orders';
 import { OrderDetails } from './pages/OrderDetails';
+import { Profile } from './pages/Profile';
 import { ImageViewer } from './pages/ImageViewer';
 import { ShortImageRedirect } from './pages/ShortImageRedirect';
 import { Toaster } from './components/ui/sonner';
@@ -35,6 +36,7 @@ function AppRoutes() {
           <Route path="/admin" element={<Suspense fallback={<div className="flex min-h-[50vh] items-center justify-center text-sm text-gray-500">Loading dashboard…</div>}><Admin /></Suspense>} />
           <Route path="/orders" element={<Orders />} />
           <Route path="/orders/:orderId" element={<OrderDetails />} />
+          <Route path="/profile" element={<Profile />} />
           <Route path="/view-image" element={<ImageViewer />} />
           <Route path="/img/:productId" element={<ShortImageRedirect />} />
           <Route path="/img/:productId/:imageIndex" element={<ShortImageRedirect />} />

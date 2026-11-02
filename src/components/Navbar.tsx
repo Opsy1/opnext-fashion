@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ShoppingCart, Package, LogIn, LogOut, Settings, Search, Menu, Eye, EyeOff, History } from 'lucide-react';
+import { ShoppingCart, Package, LogIn, LogOut, Settings, Search, Menu, Eye, EyeOff, History, UserRound } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';
 import { Button } from './ui/button';
@@ -27,7 +27,7 @@ import {
 import { loginWithEmail, signUpWithEmail, resetPassword, loginWithGoogle } from '../lib/firebase';
 
 export const Navbar = () => {
-  const { user, logout, canAccessAdmin } = useAuth();
+  const { user, logout, canAccessAdmin, accountName } = useAuth();
   const { items, setIsCartOpen } = useCart();
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
@@ -135,12 +135,12 @@ export const Navbar = () => {
             <Link to="/" className="flex items-center gap-2 font-bold text-xl tracking-tight text-gray-900 group">
               <div className="h-11 w-11 overflow-hidden rounded-xl bg-gray-50 flex items-center justify-center border border-gray-100/50 group-hover:border-gray-200 transition-colors">
                 <img 
-                  src="https://i.postimg.cc/6qp3stQK/Opnext-Style2.png" 
+                  src="https://i.postimg.cc/P5qfGq1R/Lamlad-Logo.png"
                   alt="Logo" 
                   className="h-full w-full object-cover scale-[] object-[center_10%] transform transition-transform group-hover:scale-[2.4]"
                 />
               </div>
-               Opnext Style
+               Lamlad Store
             </Link>
             <nav className="hidden md:flex items-center gap-6">
               <Link
@@ -182,19 +182,23 @@ export const Navbar = () => {
               <DropdownMenu>
                 <DropdownMenuTrigger className="relative flex h-9 w-9 items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 outline-none transition-colors">
                   <span className="font-semibold text-xs text-gray-700">
-                    {user.email?.charAt(0).toUpperCase() || 'U'}
+                    {(accountName?.charAt(0) || user.email?.charAt(0) || 'U').toUpperCase()}
                   </span>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">
                   <DropdownMenuGroup>
                     <DropdownMenuLabel className="font-normal" inset={true}>
                       <div className="flex flex-col space-y-1">
-                        <p className="text-sm font-medium leading-none text-black">Account</p>
+                        <p className="text-sm font-medium leading-none text-black">{accountName || 'Your account'}</p>
                         <p className="text-xs leading-none text-gray-500 break-all">{user.email}</p>
                       </div>
                     </DropdownMenuLabel>
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => navigate('/profile')} className="cursor-pointer flex items-center w-full">
+                    <UserRound className="mr-2 h-4 w-4" />
+                    <span>My Profile</span>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => navigate('/orders')} className="cursor-pointer flex items-center w-full">
                     <History className="mr-2 h-4 w-4" />
                     <span>My Orders</span>

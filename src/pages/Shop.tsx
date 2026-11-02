@@ -148,7 +148,7 @@ export const Shop = () => {
             ))}
           </div>
           <div className="relative z-10 max-w-2xl">
-            <p className="mb-3 text-xs font-bold uppercase tracking-[0.22em] text-gray-500">Opnext Style A� Shop</p>
+            <p className="mb-3 text-xs font-bold uppercase tracking-[0.22em] text-gray-500">Lamlad Store • Shop</p>
             <h1 className="text-4xl font-bold tracking-tight text-gray-900 sm:text-5xl">Find your next favourite.</h1>
             <p className="mt-4 max-w-xl text-base leading-relaxed text-gray-600">Browse the collection, choose your preferred option, and see live availability before adding it to your cart.</p>
           </div>

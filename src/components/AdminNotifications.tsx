@@ -63,7 +63,14 @@ export const AdminNotifications: React.FC<AdminNotificationsProps> = ({ userId, 
     return onSnapshot(
       notificationsQuery,
       (snapshot) => {
-        setItems(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() } as AdminNotification)));
+        const docs = snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() } as AdminNotification));
+        // Prime against the first real snapshot (not the empty initial render)
+        // so notifications already on screen when the page loads never toast.
+        if (!primedRef.current) {
+          primedRef.current = true;
+          docs.forEach((doc) => seenRef.current.add(doc.id));
+        }
+        setItems(docs);
       },
       (error) => {
         console.error('Failed to load admin notifications:', error);
@@ -72,12 +79,7 @@ export const AdminNotifications: React.FC<AdminNotificationsProps> = ({ userId, 
   }, []);
 
   useEffect(() => {
-    if (!primedRef.current) {
-      primedRef.current = true;
-      items.forEach((item) => seenRef.current.add(item.id));
-      return;
-    }
-    const fresh = items.filter((item) => !seenRef.current.has(item.id));
+    const fresh = items.filter((item) => !seenRef.current.has(item.id) && !readIds.includes(item.id));
     if (fresh.length === 0) return;
     fresh.forEach((item) => seenRef.current.add(item.id));
     if (!open) {
@@ -86,7 +88,7 @@ export const AdminNotifications: React.FC<AdminNotificationsProps> = ({ userId, 
         icon: <PackageCheck className="h-4 w-4" />,
       });
     }
-  }, [items, open]);
+  }, [items, open, readIds]);
 
   useEffect(() => {
     try {

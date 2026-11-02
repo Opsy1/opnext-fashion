@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ShoppingCart, Eye, ChevronLeft, ChevronRight, Package } from 'lucide-react';
 import { Product, ProductVariant } from '../types';
 import { getVariantLabel } from '../lib/products';
@@ -26,16 +26,61 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [selectedVariantId, setSelectedVariantId] = useState('');
   const productImages = [...new Set([product.imageUrl, ...(product.images || [])].filter(Boolean))];
-  const selectedVariant = product.variants?.find((variant) => variant.id === selectedVariantId);
+  // Only variations that can actually be bought are offered in the shopping area.
+  const availableVariants = (product.variants || []).filter((variant) => Number(variant.stock) > 0);
+  const selectedVariant = availableVariants.find((variant) => variant.id === selectedVariantId);
   const productDisplayImages = [...new Set([
     ...productImages,
     ...(product.variants || []).map((variant) => variant.imageUrl).filter((image): image is string => !!image),
   ])];
 
-  const isAvailable = product.status !== 'inactive' && !!product.variants?.length && product.variants.some((variant) => variant.stock > 0);
+  const isAvailable = product.status !== 'inactive' && availableVariants.length > 0;
 
   const nextImage = () => setCurrentImageIndex((prev) => (prev + 1) % productDisplayImages.length);
   const prevImage = () => setCurrentImageIndex((prev) => (prev - 1 + productDisplayImages.length) % productDisplayImages.length);
+
+  const SWIPE_THRESHOLD = 50;
+  const swipeStartRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const dragOffsetRef = useRef(0);
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+
+  const handleSwipeStart = (e: React.PointerEvent) => {
+    if (productDisplayImages.length < 2) return;
+    swipeStartRef.current = { x: e.clientX, y: e.clientY, moved: false };
+    dragOffsetRef.current = 0;
+    setDragOffsetX(0);
+  };
+
+  const handleSwipeMove = (e: React.PointerEvent) => {
+    const start = swipeStartRef.current;
+    if (!start) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (!start.moved) {
+      if (Math.abs(dx) < 10 || Math.abs(dx) <= Math.abs(dy)) return;
+      start.moved = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    dragOffsetRef.current = dx;
+    setDragOffsetX(dx);
+  };
+
+  const handleSwipeEnd = () => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    const dx = dragOffsetRef.current;
+    dragOffsetRef.current = 0;
+    setDragOffsetX(0);
+    if (!start?.moved) return;
+    if (dx <= -SWIPE_THRESHOLD) nextImage();
+    else if (dx >= SWIPE_THRESHOLD) prevImage();
+  };
+
+  const handleSwipeCancel = () => {
+    swipeStartRef.current = null;
+    dragOffsetRef.current = 0;
+    setDragOffsetX(0);
+  };
 
   const handleAddToCart = () => {
     if (!user) {
@@ -44,8 +89,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
     }
 
     if (product.variants?.length) {
-      const selectedVariant = product.variants.find((variant) => variant.id === selectedVariantId);
-      if (!selectedVariant || selectedVariant.stock <= 0) {
+      const selectedVariant = availableVariants.find((variant) => variant.id === selectedVariantId);
+      if (!selectedVariant) {
         setIsQuickViewOpen(true);
         toast.error('Choose an in-stock size and color first.');
         return;
@@ -110,8 +155,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           <div className="flex flex-col md:flex-row h-full max-h-[90vh] md:min-h-[550px]">
             <div className="w-full md:w-[55%] h-[50vh] md:min-h-[550px] relative bg-gray-50 flex items-center justify-center shrink-0 group/gallery overflow-hidden">
               <div 
-                className="flex w-full h-full transition-transform duration-500 ease-in-out md:absolute md:inset-0"
-                style={{ transform: `translateX(-${currentImageIndex * 100}%)` }}
+                className="flex w-full h-full transition-transform duration-500 ease-in-out md:absolute md:inset-0 select-none touch-pan-y"
+                style={{ 
+                  transform: `translateX(calc(-${currentImageIndex * 100}% + ${dragOffsetX}px))`,
+                  transitionDuration: dragOffsetX !== 0 ? '0ms' : undefined,
+                }}
+                onPointerDown={handleSwipeStart}
+                onPointerMove={handleSwipeMove}
+                onPointerUp={handleSwipeEnd}
+                onPointerCancel={handleSwipeCancel}
               >
                  {productDisplayImages.length === 0 && (
                    <div className="w-full h-full flex items-center justify-center text-gray-300">
@@ -120,16 +172,17 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                  )}
                  {productDisplayImages.map((src, index) => (
                    <div key={index} className="w-full h-full flex-shrink-0 relative flex items-center justify-center p-4">
-                     <img 
-                       src={src} 
-                       alt={`${product.name} - view ${index + 1}`} 
-                       className="object-contain w-full h-full absolute inset-0 mix-blend-multiply transition-transform duration-700 ease-out hover:scale-110 hover:z-10 cursor-pointer"
-                       referrerPolicy="no-referrer"
-                       onClick={(e) => {
-                         e.stopPropagation();
-                         window.open(getImageViewerPath(product, src), '_blank');
-                       }}
-                     />
+                      <img 
+                        src={src} 
+                        alt={`${product.name} - view ${index + 1}`} 
+                        className="object-contain w-full h-full absolute inset-0 mix-blend-multiply transition-transform duration-700 ease-out hover:scale-110 hover:z-10 cursor-pointer"
+                        referrerPolicy="no-referrer"
+                        draggable={false}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          window.open(getImageViewerPath(product, src), '_blank');
+                        }}
+                      />
                    </div>
                  ))}
               </div>
@@ -177,27 +230,27 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
                 <p className="text-sm md:text-base text-gray-500 leading-relaxed font-light">
                   {product.description}
                 </p>
-                {!!product.variants?.length && (
+                {!!availableVariants.length && (
                   <div className="mt-5 space-y-2">
-                    <p className="text-sm font-medium text-gray-900">Size, color, and availability</p>
+                    <p className="text-sm font-medium text-gray-900">Available size and color</p>
                     <div className="grid grid-cols-1 gap-2">
-                      {product.variants.map((variant: ProductVariant) => (
+                      {availableVariants.map((variant: ProductVariant) => (
                         <button
                           key={variant.id}
                           type="button"
-                          disabled={variant.stock <= 0 || product.status === 'inactive'}
+                          disabled={product.status === 'inactive'}
                           onClick={() => {
                             setSelectedVariantId(variant.id);
                             const imageIndex = productDisplayImages.indexOf(variant.imageUrl || '');
                             if (imageIndex >= 0) setCurrentImageIndex(imageIndex);
                           }}
                           className={`flex min-h-11 items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm ${
-                            variant.stock <= 0 || product.status === 'inactive' ? 'cursor-not-allowed border-gray-100 bg-gray-50 text-gray-400' :
+                            product.status === 'inactive' ? 'cursor-not-allowed border-gray-100 bg-gray-50 text-gray-400' :
                             selectedVariantId === variant.id ? 'border-black bg-gray-50 text-gray-900' : 'border-gray-200 text-gray-700 hover:border-gray-500'
                           }`}
                         >
                           <span>{getVariantLabel(variant, product.variationAttributes)}</span>
-                          <span className="shrink-0 text-xs">{product.status === 'inactive' ? 'Unavailable' : variant.stock > 0 ? `${variant.stock} available` : 'Sold out'}</span>
+                          <span className="shrink-0 text-xs">{product.status === 'inactive' ? 'Unavailable' : `${variant.stock} available`}</span>
                         </button>
                       ))}
                     </div>
@@ -242,7 +295,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         <div className="flex flex-col gap-1 mb-3">
           <h3 className="font-semibold text-sm md:text-base text-gray-900 leading-tight line-clamp-2" title={product.name}>{product.name}</h3>
           <span className="font-medium text-sm md:text-base text-gray-900 mt-0.5">₦{product.price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-          <span className="text-xs text-gray-500">{product.variants?.length ? `${product.variants.reduce((sum, variant) => sum + variant.stock, 0)} in stock total` : 'Variation setup needed'}</span>
+          {product.variants?.length ? (
+            availableVariants.length ? (
+              <span
+                className="line-clamp-2 text-xs text-gray-500"
+                title={availableVariants.map((variant) => getVariantLabel(variant, product.variationAttributes)).join(', ')}
+              >
+                Available: {availableVariants.map((variant) => getVariantLabel(variant, product.variationAttributes)).join(', ')}
+              </span>
+            ) : (
+              <span className="text-xs font-medium text-red-500">Out of stock</span>
+            )
+          ) : (
+            <span className="text-xs text-gray-500">Variation setup needed</span>
+          )}
         </div>
         
         {/* Always visible Add to Cart button */}

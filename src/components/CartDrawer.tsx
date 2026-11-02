@@ -236,7 +236,7 @@ export const CartDrawer = () => {
   const requestShippingQuote = () => {
     if (!checkoutOrderId) return;
     const message = `Hello, please confirm the delivery fee and delivery options for order #${getOrderReference(checkoutOrderId)}. The items subtotal is ${NAIRA_SYMBOL}${checkoutItemsSubtotal.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. I will share my delivery area here.`;
-    window.open(`https://wa.me/2348157332883?text=${encodeURIComponent(message)}`, '_blank');
+    window.open(`https://wa.me/2347088796924?text=${encodeURIComponent(message)}`, '_blank');
   };
 
   const submitOrder = async () => {
@@ -246,7 +246,7 @@ export const CartDrawer = () => {
     }
     const orderLink = `${window.location.origin}/orders/${encodeURIComponent(checkoutOrderId)}`;
     const cartText = `*New order request for confirmation*\n\nOrder reference: #${getOrderReference(checkoutOrderId)}\nBusiness: ${checkoutBusinessName || '—'}\nCustomer: ${checkoutCustomerName || user?.displayName || user?.email || 'Customer'}\n${transferName.trim() ? `Transfer name: ${transferName.trim()}\n` : ''}Account paid into: ${paymentDetails.bankName || '—'} · ${paymentDetails.accountNumber || '—'}\nOrder details: ${orderLink}`;
-    const whatsappUrl = `https://wa.me/2348157332883?text=${encodeURIComponent(cartText)}`;
+    const whatsappUrl = `https://wa.me/2347088796924?text=${encodeURIComponent(cartText)}`;
     const whatsappWindow = window.open(whatsappUrl, '_blank');
     if (!whatsappWindow) window.location.assign(whatsappUrl);
     setSubmittingOrder(true);
@@ -489,14 +489,14 @@ export const CartDrawer = () => {
               )}
 
               <Button
-                className={`w-full h-14 text-lg rounded-xl shadow-lg transition-transform active:scale-[0.98] ${
+                className={`w-full h-14 rounded-xl px-4 text-base sm:text-lg leading-tight whitespace-normal shadow-lg transition-transform active:scale-[0.98] ${
                   hasCheckoutIssues
                     ? 'bg-amber-500 hover:bg-amber-600 shadow-amber-500/20'
                     : 'bg-green-600 hover:bg-green-700 shadow-green-600/20'
                 }`}
                 onClick={startCheckout}
               >
-                {hasCheckoutIssues ? 'Review Cart Options' : 'Proceed to payment'}
+                {hasCheckoutIssues ? 'Review Cart Options' : 'Checkout and Proceed to Payment'}
               </Button>
             </div>
           )}

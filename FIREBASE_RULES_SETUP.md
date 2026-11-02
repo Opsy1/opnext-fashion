@@ -14,8 +14,8 @@ This project includes Firebase security rules that need to be deployed to your F
 3. **Users** can read their own orders; **admins** can read all orders
 4. **Authenticated users** can create orders
 5. **Admins only** can update/delete orders
-6. **Users** can read/update their own user document
-7. **Admins only** can create/delete user documents
+6. **Users** can read, create, and update their own user document
+7. **Admins only** can delete user documents
 
 #### Storage Rules
 1. **Authenticated users** can read files
@@ -40,7 +40,7 @@ firebase deploy --only storage:rules
 
 #### Option 2: Firebase Console
 1. Go to [Firebase Console](https://console.firebase.google.com/)
-2. Select your project (opnext-fashion)
+2. Select your project (lamlastore)
 3. Navigate to **Firestore Database** → **Rules** tab
 4. Copy contents of `firestore.rules` into the editor
 5. Click **Publish**
