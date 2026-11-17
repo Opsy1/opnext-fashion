@@ -20,6 +20,8 @@ import { categoryDocumentId, normalizeCategoryName } from '../lib/categories';
 
 type AdminSection = 'overview' | 'orders' | 'inventory' | 'categories' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
 
+const VARIATION_OPTIONS = ['Size', 'Color'];
+
 export const Admin = () => {
   const { user, isAdmin, canAccessAdmin, canSell } = useAuth();
   const [activeTab, setActiveTab] = useState<AdminSection>(canAccessAdmin && !isAdmin ? 'orders' : 'overview');
@@ -35,8 +37,9 @@ export const Admin = () => {
   const [variantImageFiles, setVariantImageFiles] = useState<Record<string, File>>({});
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imagesToDelete, setImagesToDelete] = useState<string[]>([]);
-  const [newAttributeName, setNewAttributeName] = useState('');
+  const [newVariationName, setNewVariationName] = useState('');
   const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
+  const [isOutOfStockDialogOpen, setIsOutOfStockDialogOpen] = useState(false);
   const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
   const [categoryDraft, setCategoryDraft] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
@@ -144,9 +147,10 @@ export const Admin = () => {
   const legacyStock = products.reduce((sum, product) => sum + (!product.variants?.length ? Math.max(0, Number(product.stock) || 0) : 0), 0);
   const skuCount = products.reduce((sum, product) => sum + (product.variants?.length || 0), 0);
   const lowStockCount = products.reduce((sum, product) => sum + (product.variants || []).filter((variant) => Number(variant.stock) > 0 && Number(variant.stock) <= 3).length, 0);
-  const outOfStockCount = products.filter((product) => product.variants?.length
+  const outOfStockProducts = products.filter((product) => product.variants?.length
     ? product.variants.every((variant) => Number(variant.stock) <= 0)
-    : (product.hasOwnProperty('isAvailable') ? !product.isAvailable : product.stock === 0)).length;
+    : (product.hasOwnProperty('isAvailable') ? !product.isAvailable : product.stock === 0));
+  const outOfStockCount = outOfStockProducts.length;
 
   const inventoryQuery = inventorySearch.trim().toLowerCase();
   const filteredProducts = inventoryQuery
@@ -365,7 +369,7 @@ export const Admin = () => {
     }
 
     if (formData.variationAttributes.length === 0 || formData.variants.length === 0) {
-      toast.error('Add at least one attribute and one stocked variation line.');
+      toast.error('Add at least one variation and one stocked variation line.');
       return;
     }
     const normalizedAttributes = formData.variationAttributes.map((attribute) => attribute.trim());
@@ -373,12 +377,12 @@ export const Admin = () => {
     for (const variant of formData.variants) {
       const values = normalizedAttributes.map((attribute) => variant.attributes[attribute]?.trim() || '');
       if (values.some((value) => !value)) {
-        toast.error('Complete every configured attribute for each variation line.');
+        toast.error('Complete every configured variation for each variation line.');
         return;
       }
       const signature = JSON.stringify(values.map((value) => value.toLocaleLowerCase()));
       if (signatures.has(signature)) {
-        toast.error('Each variation attribute combination must be unique.');
+        toast.error('Each variation combination must be unique.');
         return;
       }
       signatures.add(signature);
@@ -607,7 +611,7 @@ export const Admin = () => {
 
   const openEditDialog = (product: Product) => {
     setEditingProduct(product);
-    setNewAttributeName('');
+    setNewVariationName('');
     setFormData({
       name: product.name,
       description: product.description,
@@ -629,7 +633,7 @@ export const Admin = () => {
 
   const resetForm = () => {
     setEditingProduct(null);
-    setNewAttributeName('');
+    setNewVariationName('');
     setFormData({
       name: '',
       description: '',
@@ -787,7 +791,14 @@ export const Admin = () => {
               <div className="mt-2 text-sm font-medium text-gray-400">Per item average</div>
             </div>
 
-            <div className="bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300">
+            <div
+              role="button"
+              tabIndex={0}
+              title="Double-click to view all out-of-stock items"
+              onDoubleClick={() => setIsOutOfStockDialogOpen(true)}
+              onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setIsOutOfStockDialogOpen(true); } }}
+              className="cursor-pointer bg-white p-6 rounded-2xl border border-gray-100 shadow-[0_2px_10px_rgb(0,0,0,0.02)] transition-transform hover:-translate-y-1 duration-300 focus:outline-none focus:ring-2 focus:ring-orange-300"
+            >
               <div className="flex justify-between items-start mb-4">
                 <div className="text-sm font-semibold text-gray-500 uppercase tracking-wider text-orange-500">Out of Stock</div>
                 <div className="p-2 bg-orange-50 rounded-lg text-orange-600"><Box className="h-4 w-4" /></div>
@@ -796,6 +807,7 @@ export const Admin = () => {
                 {outOfStockCount}
               </div>
               <div className="mt-2 text-sm font-medium text-orange-500">Items unavailable</div>
+              <div className="mt-1 text-xs text-gray-400">Double-click to view items</div>
             </div>
 
             <div className="bg-amber-50 p-6 rounded-2xl border border-amber-100">
@@ -892,16 +904,19 @@ export const Admin = () => {
                         </div>
                         <div className="space-y-3">
                           <div>
-                            <Label className="text-sm font-semibold text-gray-700">Variation attributes</Label>
-                            <p className="text-xs text-gray-500 mt-1">Choose the attributes this item uses, then add only the combinations you actually stock. Prices belong to the item and are shared by every variation.</p>
+                            <Label htmlFor="newVariation" className="text-sm font-semibold text-gray-700">Variations</Label>
+                            <p className="text-xs text-gray-500 mt-1">Choose the variations this item uses, then add only the combinations you actually stock. Prices belong to the item and are shared by every variation.</p>
                           </div>
                           {editingProduct && !editingProduct.variants?.length && Number(editingProduct.stock) > 0 && <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">This older item has {editingProduct.stock} units recorded without variation details. Allocate those units across the new lines; the total must equal {editingProduct.stock}. This is a one-time migration, not a stock adjustment.</p>}
                           <div className="flex flex-wrap gap-2">
-                            {formData.variationAttributes.map((attribute) => <span key={attribute} className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm">{attribute}<button type="button" disabled={formData.variants.some((variant) => variant.stock > 0)} aria-label={`Remove ${attribute} attribute`} onClick={() => setFormData((prev) => ({ ...prev, variationAttributes: prev.variationAttributes.filter((entry) => entry !== attribute), variants: prev.variants.map((variant) => { const attributes = { ...variant.attributes }; delete attributes[attribute]; return { ...variant, attributes }; }) }))} className="text-gray-400 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40">×</button></span>)}
+                            {formData.variationAttributes.map((attribute) => <span key={attribute} className="inline-flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-1.5 text-sm">{attribute}<button type="button" disabled={formData.variants.some((variant) => variant.stock > 0)} aria-label={`Remove ${attribute} variation`} onClick={() => setFormData((prev) => ({ ...prev, variationAttributes: prev.variationAttributes.filter((entry) => entry !== attribute), variants: prev.variants.map((variant) => { const attributes = { ...variant.attributes }; delete attributes[attribute]; return { ...variant, attributes }; }) }))} className="text-gray-400 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40">×</button></span>)}
                           </div>
                           <div className="flex gap-2">
-                            <Input value={newAttributeName} onChange={(event) => setNewAttributeName(event.target.value)} placeholder="Attribute name, e.g. Size or Color" className="max-w-sm" />
-                            <Button type="button" variant="outline" disabled={!newAttributeName.trim() || formData.variationAttributes.some((entry) => entry.toLowerCase() === newAttributeName.trim().toLowerCase()) || formData.variants.some((variant) => variant.stock > 0)} onClick={() => { const attribute = newAttributeName.trim(); setFormData((prev) => ({ ...prev, variationAttributes: [...prev.variationAttributes, attribute], variants: prev.variants.map((variant) => ({ ...variant, attributes: { ...variant.attributes, [attribute]: '' } })) })); setNewAttributeName(''); }}><Plus className="mr-2 h-4 w-4" />Add attribute</Button>
+                            <select id="newVariation" value={newVariationName} onChange={(event) => setNewVariationName(event.target.value)} disabled={formData.variants.some((variant) => variant.stock > 0)} className="h-10 max-w-sm rounded-md border border-input bg-white px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50">
+                              <option value="">Choose a variation</option>
+                              {[...new Set([...VARIATION_OPTIONS, ...formData.variationAttributes])].map((variation) => <option key={variation} value={variation}>{variation}</option>)}
+                            </select>
+                            <Button type="button" variant="outline" disabled={!newVariationName || formData.variationAttributes.some((entry) => entry.toLowerCase() === newVariationName.toLowerCase()) || formData.variants.some((variant) => variant.stock > 0)} onClick={() => { const attribute = newVariationName; setFormData((prev) => ({ ...prev, variationAttributes: [...prev.variationAttributes, attribute], variants: prev.variants.map((variant) => ({ ...variant, attributes: { ...variant.attributes, [attribute]: '' } })) })); setNewVariationName(''); }}><Plus className="mr-2 h-4 w-4" />Add variation</Button>
                           </div>
                           {formData.variants.map((variant, index) => (
                             <div key={variant.id || index} className="flex flex-wrap items-start gap-3 rounded-xl border border-gray-200 bg-white p-3 sm:flex-nowrap">
@@ -1129,6 +1144,39 @@ export const Admin = () => {
                 {!!viewingProduct.images?.length && <div><h3 className="mb-2 text-sm font-semibold">Product images</h3><div className="flex gap-2 overflow-x-auto">{viewingProduct.images.map((image, index) => <img key={`${image}-${index}`} src={image} alt={`${viewingProduct.name} ${index + 1}`} className="h-24 w-20 shrink-0 rounded-md object-cover" />)}</div></div>}
                 <div><h3 className="mb-2 text-sm font-semibold">Variations and stock</h3>{viewingProduct.variants?.length ? <div className="divide-y rounded-lg border">{viewingProduct.variants.map((variant) => <div key={variant.id} className="flex items-center gap-3 p-3"><img src={variant.imageUrl || viewingProduct.imageUrl} alt={getVariantLabel(variant, viewingProduct.variationAttributes)} className="h-14 w-12 rounded object-cover" /><div className="min-w-0 flex-1"><p className="font-medium">{getVariantLabel(variant, viewingProduct.variationAttributes)}</p><p className="text-xs text-gray-500">{Object.entries(variant.attributes || {}).map(([key, value]) => `${key}: ${value}`).join(' · ')}</p></div><span className="shrink-0 text-sm font-semibold">{variant.stock} units</span></div>)}</div> : <p className="text-sm text-gray-500">No variation stock configured.</p>}</div>
               </div>}
+            </DialogContent>
+          </Dialog>
+          <Dialog open={isOutOfStockDialogOpen} onOpenChange={setIsOutOfStockDialogOpen}>
+            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+              <DialogHeader>
+                <DialogTitle>Out of stock items</DialogTitle>
+                <DialogDescription>{outOfStockProducts.length} item{outOfStockProducts.length === 1 ? '' : 's'} currently unavailable. Double-click an item for full details.</DialogDescription>
+              </DialogHeader>
+              {outOfStockProducts.length === 0 ? (
+                <p className="rounded-lg border border-gray-200 bg-gray-50 p-6 text-center text-sm text-gray-500">Nothing is out of stock right now.</p>
+              ) : (
+                <div className="divide-y rounded-lg border">
+                  {outOfStockProducts.map((product) => {
+                    const variationLabels = product.variants?.length
+                      ? product.variants.map((variant) => getVariantLabel(variant, product.variationAttributes))
+                      : [];
+                    const openDetails = () => { setIsOutOfStockDialogOpen(false); setViewingProduct(product); };
+                    return (
+                      <div key={product.id} onDoubleClick={openDetails} className="flex cursor-pointer items-center gap-3 p-3 hover:bg-gray-50">
+                        <button type="button" aria-label={`Open image for ${product.name}`} disabled={!product.imageUrl} onClick={() => window.open(getImageViewerPath(product, product.imageUrl), '_blank')} className="h-16 w-14 shrink-0 overflow-hidden rounded-md border border-gray-200 bg-gray-100 disabled:cursor-default">
+                          {product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" referrerPolicy="no-referrer" /> : <span className="flex h-full w-full items-center justify-center text-gray-300"><Box className="h-5 w-5" /></span>}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <p className="break-words font-medium text-gray-900">{product.name}</p>
+                          <p className="mt-1 text-xs text-gray-500">{product.category || 'Uncategorised'} · ₦{Number(product.price).toLocaleString('en-NG', { minimumFractionDigits: 2 })} · {product.status === 'inactive' ? 'Inactive' : 'Active'}</p>
+                          <p className="mt-1 line-clamp-2 text-xs text-orange-700">{variationLabels.length ? `0 units · ${variationLabels.join(', ')}` : `${Number(product.stock) || 0} legacy units · variation setup needed`}</p>
+                        </div>
+                        <Button type="button" variant="outline" size="icon" aria-label={`View ${product.name}`} onClick={openDetails} className="h-8 w-8 shrink-0 rounded-lg"><Eye className="h-4 w-4" /></Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </DialogContent>
           </Dialog>
         </main>
