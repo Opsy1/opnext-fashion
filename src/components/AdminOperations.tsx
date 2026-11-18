@@ -150,6 +150,11 @@ const draftStatusClass: Record<PurchaseDraftStatus, string> = {
 };
 const draftStatusOf = (value: unknown): PurchaseDraftStatus => (['draft', 'pending_review', 'finalized', 'cancelled'].includes(value as string) ? value as PurchaseDraftStatus : 'draft');
 const purchaseDraftItemsTotal = (items: PurchaseLine[]) => items.reduce((sum, item) => sum + Number(item.unitCost) * Math.max(0, Math.floor(Number(item.quantity) || 0)), 0);
+const PURCHASE_STEPS = [
+  { step: 1, label: 'Add stock', hint: 'Pick a product, set the unit cost, and enter the quantities received.' },
+  { step: 2, label: 'Review lines', hint: 'Check quantities and costs, or remove a line before continuing.' },
+  { step: 3, label: 'Receipt details', hint: 'Choose the vendor, add a reference, then save, submit, or finalize.' },
+] as const;
 
 export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, operatorId, operatorName, isManager, canSell = false, activeTab, onInventoryChanged, onPurchaseCostsChange }) => {
   const [orders, setOrders] = useState<any[]>([]);
@@ -181,6 +186,12 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const [purchaseDrafts, setPurchaseDrafts] = useState<PurchaseDraftDoc[]>([]);
   const [activePurchaseDraftId, setActivePurchaseDraftId] = useState<string | null>(null);
   const [draftStatusFilter, setDraftStatusFilter] = useState<'active' | 'all' | PurchaseDraftStatus>('active');
+  const [purchaseViewTab, setPurchaseViewTab] = useState<'drafts' | 'editor' | 'history'>('drafts');
+  const [purchaseDraftSearch, setPurchaseDraftSearch] = useState('');
+  const [draftLimit, setDraftLimit] = useState(6);
+  const [purchaseHistorySearch, setPurchaseHistorySearch] = useState('');
+  const [purchaseHistoryStatus, setPurchaseHistoryStatus] = useState<'all' | 'received' | 'reversed'>('all');
+  const [historyLimit, setHistoryLimit] = useState(6);
   const [newDraftDialogOpen, setNewDraftDialogOpen] = useState(false);
   const [newDraftVendorId, setNewDraftVendorId] = useState('');
   const [purchaseProductId, setPurchaseProductId] = useState('');
@@ -252,13 +263,25 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const purchaseActiveStep = purchaseLines.length === 0 ? 1 : purchaseStep;
   const activePurchaseDraft = purchaseDrafts.find((draft) => draft.id === activePurchaseDraftId) || null;
   const activeDraftEditable = !activePurchaseDraft || activePurchaseDraft.status === 'draft' || activePurchaseDraft.status === 'pending_review';
-  const activeDraftCount = purchaseDrafts.filter((draft) => draft.status === 'draft' || draft.status === 'pending_review').length;
+  const activeDraftCount = purchaseDrafts.filter((draft) => ['draft', 'pending_review'].includes(draftStatusOf(draft.status))).length;
+  const pendingReviewCount = purchaseDrafts.filter((draft) => draftStatusOf(draft.status) === 'pending_review').length;
+  const receivedPurchaseCount = purchaseRows.filter((purchase) => purchase.status !== 'reversed').length;
+  const receivedPurchaseTotal = purchaseRows.reduce((sum, purchase) => purchase.status === 'reversed' ? sum : sum + Number(purchase.totalCost || 0), 0);
   const visiblePurchaseDrafts = useMemo(() => {
-    const sorted = [...purchaseDrafts].sort((left, right) => dateValue(right.updatedAt || right.createdAt).getTime() - dateValue(left.updatedAt || left.createdAt).getTime());
-    if (draftStatusFilter === 'all') return sorted;
-    if (draftStatusFilter === 'active') return sorted.filter((draft) => draft.status === 'draft' || draft.status === 'pending_review');
-    return sorted.filter((draft) => draft.status === draftStatusFilter);
-  }, [purchaseDrafts, draftStatusFilter]);
+    const term = purchaseDraftSearch.trim().toLocaleLowerCase();
+    return [...purchaseDrafts]
+      .sort((left, right) => dateValue(right.updatedAt || right.createdAt).getTime() - dateValue(left.updatedAt || left.createdAt).getTime())
+      .filter((draft) => {
+        const status = draftStatusOf(draft.status);
+        const matchesStatus = draftStatusFilter === 'all'
+          || (draftStatusFilter === 'active' ? ['draft', 'pending_review'].includes(status) : status === draftStatusFilter);
+        if (!matchesStatus) return false;
+        if (!term) return true;
+        return [draft.vendorName, draft.reference, draft.createdByName, draft.createdBy, ...(draft.items || []).map((item) => item.productName)]
+          .filter(Boolean).join(' ').toLocaleLowerCase().includes(term);
+      });
+  }, [purchaseDrafts, draftStatusFilter, purchaseDraftSearch]);
+  const pagedPurchaseDrafts = visiblePurchaseDrafts.slice(0, draftLimit);
   const orderEditTotal = editingPendingOrder
     ? (editingPendingOrder.items || []).reduce((sum: number, item: any, index: number) => sum + Number(item.price || 0) * (orderEditQuantities[index] || 0), 0)
     : 0;
@@ -286,6 +309,16 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     || staffRows.find((staff) => staff.id === id)?.displayName
     || staffRows.find((staff) => staff.id === id)?.email
     || (id ? 'Staff account' : 'Not recorded');
+  const filteredPurchaseHistory = recentPurchases.filter((purchase) => {
+    const reversed = purchase.status === 'reversed';
+    if (purchaseHistoryStatus === 'received' && reversed) return false;
+    if (purchaseHistoryStatus === 'reversed' && !reversed) return false;
+    const term = purchaseHistorySearch.trim().toLocaleLowerCase();
+    if (!term) return true;
+    return [purchase.vendorName, purchase.supplier, purchase.reference, purchase.receivedByName, purchase.receivedBy]
+      .filter(Boolean).join(' ').toLocaleLowerCase().includes(term);
+  });
+  const pagedPurchaseHistory = filteredPurchaseHistory.slice(0, historyLimit);
   const filteredReturns = returnRows.filter((entry) => matchesSelectedDateRange(entry.createdAt))
     .sort((left, right) => dateValue(right.createdAt).getTime() - dateValue(left.createdAt).getTime());
   const filteredSales = useMemo(() => recentSales.filter((sale) => {
@@ -496,6 +529,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   useEffect(() => {
     if (purchaseLines.length === 0 && purchaseStep !== 1) setPurchaseStep(1);
   }, [purchaseLines.length, purchaseStep]);
+
+  useEffect(() => {
+    setPurchaseViewTab((current) => activePurchaseDraftId ? 'editor' : current === 'editor' ? 'drafts' : current);
+  }, [activePurchaseDraftId]);
 
   const resetPurchaseEditor = useCallback(() => {
     setPurchaseLines([]);
@@ -1473,7 +1510,22 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       </Dialog>
 
       {isManager && activeTab === 'purchases' && <div className="space-y-6">
-        <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Active drafts</p><p className="mt-2 text-2xl font-extrabold tabular-nums text-gray-900">{activeDraftCount}</p><p className="mt-1 text-xs text-gray-500">Open or awaiting review</p></div>
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-amber-700">Awaiting review</p><p className="mt-2 text-2xl font-extrabold tabular-nums text-amber-900">{pendingReviewCount}</p><p className="mt-1 text-xs text-amber-700">Ready to finalize</p></div>
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Received receipts</p><p className="mt-2 text-2xl font-extrabold tabular-nums text-emerald-900">{receivedPurchaseCount}</p><p className="mt-1 text-xs text-emerald-700">Stock-changing purchases</p></div>
+          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm"><p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Total purchased</p><p className="mt-2 break-words text-xl font-extrabold tabular-nums text-gray-900 sm:text-2xl">{money(receivedPurchaseTotal)}</p><p className="mt-1 text-xs text-gray-500">Across non-reversed receipts</p></div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-2 shadow-sm">
+          <div role="tablist" aria-label="Purchases sections" className="flex flex-wrap gap-1">
+            {([{ id: 'drafts', label: 'Drafts', count: activeDraftCount }, { id: 'editor', label: 'Editor', count: activePurchaseDraftId ? 1 : 0 }, { id: 'history', label: 'History', count: recentPurchases.length }] as const).map((tab) => {
+              const selected = purchaseViewTab === tab.id;
+              return <button key={tab.id} type="button" role="tab" aria-selected={selected} onClick={() => setPurchaseViewTab(tab.id)} className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${selected ? 'bg-black text-white shadow-sm' : 'text-gray-600 hover:bg-gray-100'}`}>{tab.label}<span className={`rounded-full px-2 py-0.5 text-[11px] ${selected ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'}`}>{tab.count}</span></button>;
+            })}
+          </div>
+          <p className="px-2 text-xs text-gray-500">Draft → review → finalize. Stock changes only when a draft is finalized.</p>
+        </div>
+        {purchaseViewTab === 'drafts' && <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gray-100 bg-gradient-to-br from-gray-50 to-white px-5 py-6 sm:px-8">
             <div className="flex items-start gap-3">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-black text-white shadow-sm"><Truck className="h-5 w-5" /></span>
@@ -1483,7 +1535,11 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <select aria-label="Filter purchase drafts" value={draftStatusFilter} onChange={(event) => setDraftStatusFilter(event.target.value as typeof draftStatusFilter)} className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-800 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                <Input aria-label="Search purchase drafts" value={purchaseDraftSearch} onChange={(event) => { setPurchaseDraftSearch(event.target.value); setDraftLimit(6); }} placeholder="Search vendor, reference, item…" className="h-10 w-full pl-9 sm:w-56" />
+              </div>
+              <select aria-label="Filter purchase drafts" value={draftStatusFilter} onChange={(event) => { setDraftStatusFilter(event.target.value as typeof draftStatusFilter); setDraftLimit(6); }} className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-800 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black">
                 <option value="active">Active ({activeDraftCount})</option>
                 <option value="draft">Draft</option>
                 <option value="pending_review">Awaiting review</option>
@@ -1495,7 +1551,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
             </div>
           </div>
           <div className="px-5 py-2 sm:px-8">
-            {visiblePurchaseDrafts.length === 0 ? <p className="py-8 text-center text-sm text-gray-500">{purchaseDrafts.length === 0 ? 'No purchase drafts yet. Start one with “New draft”.' : 'No drafts match this filter.'}</p> : <div className="divide-y divide-gray-100">{visiblePurchaseDrafts.map((draft) => {
+            {pagedPurchaseDrafts.length === 0 ? <div className="py-8 text-center"><p className="text-sm text-gray-500">{purchaseDrafts.length === 0 ? 'No purchase drafts yet. Start one with “New draft”.' : 'No drafts match the current search or filter.'}</p>{purchaseDrafts.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => { setPurchaseDraftSearch(''); setDraftStatusFilter('all'); setDraftLimit(6); }} className="mt-3">Clear filters</Button>}</div> : <div className="divide-y divide-gray-100">{pagedPurchaseDrafts.map((draft) => {
               const draftVendor = draft.vendorName || vendors.find((vendor) => vendor.id === draft.vendorId)?.name || 'Vendor not recorded';
               const draftUnits = (draft.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
               const linkedPurchase = draft.purchaseId ? purchaseRows.find((purchase) => purchase.id === draft.purchaseId) : null;
@@ -1512,19 +1568,20 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   <p className="mr-1 font-semibold tabular-nums">{money(draft.totalCost || purchaseDraftItemsTotal(draft.items || []))}</p>
-                  {isOpen && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => loadDraftIntoEditor(draft)}><Pencil className="mr-2 h-4 w-4" />Open</Button>}
-                  {status === 'draft' && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void submitDraft(draft)}><Check className="mr-2 h-4 w-4" />Submit</Button>}
-                  {isOpen && <Button type="button" size="sm" disabled={busy} onClick={() => void finalizeDraft(draft)} className="bg-black text-white hover:bg-gray-800"><Truck className="mr-2 h-4 w-4" />Finalize</Button>}
-                  {status === 'finalized' && linkedPurchase && <Button type="button" size="sm" variant="outline" onClick={() => setRecordDialog({ kind: 'purchase', record: linkedPurchase })}><Eye className="mr-2 h-4 w-4" />Receipt</Button>}
-                  {isOpen && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void cancelDraft(draft)} className="text-amber-700">Cancel</Button>}
-                  {(status === 'draft' || status === 'cancelled') && <Button type="button" size="icon" variant="outline" aria-label="Delete draft" disabled={busy} onClick={() => void removeDraft(draft)} className="text-red-500 hover:border-red-500 hover:bg-red-500 hover:text-white"><Trash2 className="h-4 w-4" /></Button>}
-                </div>
-              </article>;
-            })}</div>}
+                   {isOpen && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => loadDraftIntoEditor(draft)} title="Open this draft in the editor"><Pencil className="mr-2 h-4 w-4" />Open</Button>}
+                   {status === 'draft' && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void submitDraft(draft)} title="Send this draft for manager review"><Check className="mr-2 h-4 w-4" />Submit for review</Button>}
+                   {isOpen && <Button type="button" size="sm" disabled={busy} onClick={() => void finalizeDraft(draft)} className="bg-black text-white hover:bg-gray-800" title="Add this draft's stock to inventory"><Truck className="mr-2 h-4 w-4" />Finalize & receive</Button>}
+                   {status === 'finalized' && linkedPurchase && <Button type="button" size="sm" variant="outline" onClick={() => setRecordDialog({ kind: 'purchase', record: linkedPurchase })}><Eye className="mr-2 h-4 w-4" />Receipt</Button>}
+                   {isOpen && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void cancelDraft(draft)} className="text-amber-700">Cancel</Button>}
+                   {(status === 'draft' || status === 'cancelled') && <Button type="button" size="icon" variant="outline" aria-label="Delete draft" disabled={busy} onClick={() => void removeDraft(draft)} className="text-red-500 hover:border-red-500 hover:bg-red-500 hover:text-white"><Trash2 className="h-4 w-4" /></Button>}
+                 </div>
+               </article>;
+             })}</div>}
+            {visiblePurchaseDrafts.length > draftLimit && <div className="border-t border-gray-100 py-3 text-center"><Button type="button" variant="outline" size="sm" onClick={() => setDraftLimit((limit) => limit + 6)}>Show more drafts ({visiblePurchaseDrafts.length - draftLimit} left)</Button></div>}
           </div>
-        </section>
+        </section>}
 
-        {activePurchaseDraftId ? <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+        {purchaseViewTab === 'editor' && (activePurchaseDraftId ? <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
           <div className="border-b border-gray-100 bg-gradient-to-br from-gray-50 to-white px-5 py-6 sm:px-8">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex items-start gap-3">
@@ -1544,11 +1601,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
 
           <div className="border-b border-gray-100 bg-white px-5 py-4 sm:px-8">
             <ol className="flex items-center gap-2 sm:gap-3">
-              {([
-                { step: 1, label: 'Add stock' },
-                { step: 2, label: 'Review receipt' },
-                { step: 3, label: 'Record details' },
-              ] as const).map((entry, index) => {
+              {PURCHASE_STEPS.map((entry, index) => {
                 const isCurrent = purchaseActiveStep === entry.step;
                 const isComplete = purchaseActiveStep > entry.step;
                 const canOpen = entry.step <= purchaseActiveStep || purchaseLines.length > 0;
@@ -1558,6 +1611,8 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                     <button
                       type="button"
                       disabled={!canOpen}
+                      aria-current={isCurrent ? 'step' : undefined}
+                      title={entry.hint}
                       onClick={() => setPurchaseStep(entry.step)}
                       className="flex items-center gap-2 rounded-lg text-left transition-opacity disabled:cursor-not-allowed disabled:opacity-60"
                     >
@@ -1568,6 +1623,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                 );
               })}
             </ol>
+            <p className="mt-3 text-xs text-gray-500"><span className="font-semibold text-gray-700">Step {purchaseActiveStep} of {PURCHASE_STEPS.length} · {PURCHASE_STEPS[purchaseActiveStep - 1].label}.</span> {PURCHASE_STEPS[purchaseActiveStep - 1].hint}</p>
           </div>
 
           <div className="p-5 sm:p-8">
@@ -1670,10 +1726,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                 </div>
               </>}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <Button type="button" variant="outline" onClick={() => setPurchaseStep(1)} className="h-11"><ArrowLeft className="mr-2 h-4 w-4" />Add more stock</Button>
+                <Button type="button" variant="outline" onClick={() => setPurchaseStep(1)} className="h-11"><ArrowLeft className="mr-2 h-4 w-4" />Back to products</Button>
                 <div className="flex items-center gap-3">
                   {!purchaseLinesValid && purchaseLines.length > 0 && <span className="text-xs text-amber-700">Each line needs a quantity of at least 1 and a valid unit cost.</span>}
-                  <Button type="button" disabled={!purchaseLinesValid} onClick={() => setPurchaseStep(3)} className="h-11 bg-black text-white hover:bg-gray-800">Continue<ArrowRight className="ml-2 h-4 w-4" /></Button>
+                  <Button type="button" disabled={!purchaseLinesValid} onClick={() => setPurchaseStep(3)} className="h-11 bg-black text-white hover:bg-gray-800">Continue to details<ArrowRight className="ml-2 h-4 w-4" /></Button>
                 </div>
               </div>
             </div>}
@@ -1684,13 +1740,14 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                 <div className="space-y-1.5"><Label htmlFor="purchaseReference">Invoice / reference</Label><Input id="purchaseReference" value={purchaseReference} onChange={(event) => setPurchaseReference(event.target.value)} placeholder="Invoice number" className="h-11" /></div>
                 <div className="space-y-1.5"><Label htmlFor="purchaseNotes">Notes</Label><Input id="purchaseNotes" value={purchaseNotes} onChange={(event) => setPurchaseNotes(event.target.value)} placeholder="Optional notes" className="h-11" /></div>
               </div>
+              <p className="text-xs text-gray-500">Saving keeps this as a draft, submitting requests a manager review, and finalizing adds the stock immediately.</p>
               {vendors.length === 0 && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">Add a vendor in the Vendors section before receiving stock so purchases can be tracked.</p>}
               <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
                 <div className="flex items-center justify-between text-sm text-gray-600"><span>{purchaseLines.length} SKU line{purchaseLines.length === 1 ? '' : 's'} · {purchaseUnitCount} unit{purchaseUnitCount === 1 ? '' : 's'}</span><span className="tabular-nums">{money(purchaseTotalCost)}</span></div>
                 <div className="mt-3 flex items-center justify-between border-t border-gray-200 pt-3 text-base font-bold text-gray-900"><span>Receipt cost</span><span className="tabular-nums">{money(purchaseTotalCost)}</span></div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <Button type="button" variant="outline" onClick={() => setPurchaseStep(2)} className="h-11"><ArrowLeft className="mr-2 h-4 w-4" />Back to review</Button>
+                <Button type="button" variant="outline" onClick={() => setPurchaseStep(2)} className="h-11"><ArrowLeft className="mr-2 h-4 w-4" />Back to lines</Button>
                 <div className="flex flex-wrap items-center gap-3">
                   <Button type="button" variant="outline" disabled={busy || vendors.length === 0 || !purchaseLinesValid} onClick={() => void submitActiveDraft()} className="h-11"><Check className="mr-2 h-4 w-4" />Submit for review</Button>
                   <Button type="button" disabled={busy || vendors.length === 0 || !purchaseLinesValid} onClick={() => void finalizeActiveDraft()} className="h-11 bg-black text-white hover:bg-gray-800"><Truck className="mr-2 h-4 w-4" />{busy ? 'Receiving...' : 'Finalize & receive stock'}</Button>
@@ -1698,12 +1755,34 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
               </div>
             </form>}
           </div>
-        </section> : <section className="rounded-2xl border border-dashed border-gray-300 bg-white px-6 py-14 text-center"><Truck className="mx-auto h-8 w-8 text-gray-300" /><p className="mt-3 text-sm font-semibold text-gray-700">No draft open</p><p className="mt-1 text-xs text-gray-500">Start a new draft or open one from the list above to add stock and record details.</p><Button type="button" className="mt-4 bg-black text-white hover:bg-gray-800" onClick={() => { setNewDraftVendorId(vendors.find((vendor) => vendor.status !== 'inactive')?.id || ''); setNewDraftDialogOpen(true); }}><Plus className="mr-2 h-4 w-4" />New draft</Button></section>}
+        </section> : <section className="rounded-2xl border border-dashed border-gray-300 bg-white px-6 py-14 text-center">
+          <Truck className="mx-auto h-8 w-8 text-gray-300" />
+          <p className="mt-3 text-sm font-semibold text-gray-700">No draft open</p>
+          <p className="mt-1 text-xs text-gray-500">Open a draft from the Drafts tab, or start a new one here.</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Button type="button" variant="outline" onClick={() => setPurchaseViewTab('drafts')}>Browse drafts</Button>
+            <Button type="button" className="bg-black text-white hover:bg-gray-800" onClick={() => { setNewDraftVendorId(vendors.find((vendor) => vendor.status !== 'inactive')?.id || ''); setNewDraftDialogOpen(true); }}><Plus className="mr-2 h-4 w-4" />New draft</Button>
+          </div>
+        </section>)}
 
-        <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
-          <div className="mb-4"><h2 className="text-lg font-bold text-gray-900">Purchase history</h2><p className="mt-1 text-sm text-gray-500">Received quantities and supplier costs are retained for reference.</p></div>
-          {recentPurchases.length === 0 ? <p className="py-5 text-sm text-gray-500">No purchases have been recorded.</p> : <div className="divide-y divide-gray-100">{recentPurchases.map((purchase) => <article key={purchase.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="min-w-0"><p className="font-semibold text-gray-900">{purchase.vendorName || purchase.supplier || 'Vendor not recorded'}{purchase.reference ? ` · ${purchase.reference}` : ''}{purchase.status === 'reversed' && <span className="ml-2 rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">Reversed</span>}</p><p className="mt-1 text-xs text-gray-500">{dateValue(purchase.receivedAt).toLocaleString()} · {(purchase.items || []).length} product lines · Received by {staffNameFor(purchase.receivedBy, purchase.receivedByName)}</p>{purchase.status === 'reversed' && <p className="mt-1 text-xs text-red-700">Reversed by {staffNameFor(purchase.reversedBy, purchase.reversedByName)}</p>}{purchase.updatedBy && <p className="mt-1 text-xs text-gray-500">Last edited by {staffNameFor(purchase.updatedBy, purchase.updatedByName)}</p>}</div><div className="flex items-center gap-3"><p className="font-semibold tabular-nums">{money(purchase.totalCost)}</p><Button type="button" variant="outline" size="sm" onClick={() => setRecordDialog({ kind: 'purchase', record: purchase })}><Eye className="mr-2 h-4 w-4" />View</Button></div></article>)}</div>}
-        </section>
+        {purchaseViewTab === 'history' && <section className="rounded-xl border border-gray-200 bg-white p-5 sm:p-6">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div><h2 className="text-lg font-bold text-gray-900">Purchase history</h2><p className="mt-1 text-sm text-gray-500">Received quantities and supplier costs are retained for reference.</p></div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                <Input aria-label="Search purchase history" value={purchaseHistorySearch} onChange={(event) => { setPurchaseHistorySearch(event.target.value); setHistoryLimit(6); }} placeholder="Search vendor, reference, staff…" className="h-10 w-full pl-9 sm:w-56" />
+              </div>
+              <select aria-label="Filter purchase history" value={purchaseHistoryStatus} onChange={(event) => { setPurchaseHistoryStatus(event.target.value as typeof purchaseHistoryStatus); setHistoryLimit(6); }} className="h-10 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-800 shadow-sm">
+                <option value="all">All receipts</option>
+                <option value="received">Received</option>
+                <option value="reversed">Reversed</option>
+              </select>
+            </div>
+          </div>
+          {pagedPurchaseHistory.length === 0 ? <div className="py-8 text-center"><p className="text-sm text-gray-500">{recentPurchases.length === 0 ? 'No purchases have been recorded.' : 'No receipts match the current search or filter.'}</p>{recentPurchases.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => { setPurchaseHistorySearch(''); setPurchaseHistoryStatus('all'); setHistoryLimit(6); }} className="mt-3">Clear filters</Button>}</div> : <div className="divide-y divide-gray-100">{pagedPurchaseHistory.map((purchase) => <article key={purchase.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="min-w-0"><p className="font-semibold text-gray-900">{purchase.vendorName || purchase.supplier || 'Vendor not recorded'}{purchase.reference ? ` · ${purchase.reference}` : ''}{purchase.status === 'reversed' && <span className="ml-2 rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">Reversed</span>}</p><p className="mt-1 text-xs text-gray-500">{dateValue(purchase.receivedAt).toLocaleString()} · {(purchase.items || []).length} product lines · Received by {staffNameFor(purchase.receivedBy, purchase.receivedByName)}</p>{purchase.status === 'reversed' && <p className="mt-1 text-xs text-red-700">Reversed by {staffNameFor(purchase.reversedBy, purchase.reversedByName)}</p>}{purchase.updatedBy && <p className="mt-1 text-xs text-gray-500">Last edited by {staffNameFor(purchase.updatedBy, purchase.updatedByName)}</p>}</div><div className="flex items-center gap-3"><p className="font-semibold tabular-nums">{money(purchase.totalCost)}</p><Button type="button" variant="outline" size="sm" onClick={() => setRecordDialog({ kind: 'purchase', record: purchase })}><Eye className="mr-2 h-4 w-4" />View</Button></div></article>)}</div>}
+          {filteredPurchaseHistory.length > historyLimit && <div className="border-t border-gray-100 pt-3 text-center"><Button type="button" variant="outline" size="sm" onClick={() => setHistoryLimit((limit) => limit + 6)}>Show more receipts ({filteredPurchaseHistory.length - historyLimit} left)</Button></div>}
+        </section>}
       </div>}
 
 {
