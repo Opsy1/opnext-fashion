@@ -41,3 +41,33 @@ export interface CartItem {
   selectedVariant?: ProductVariant;
   selectedImage?: string;
 }
+
+export interface StoreLocation {
+  id: string;
+  name: string;
+  code?: string;
+  status: 'active' | 'inactive';
+  isDefault?: boolean;
+  sortOrder?: number;
+  createdAt?: any;
+  updatedAt?: any;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+export interface StockAllocation {
+  locationId: string;
+  locationName?: string;
+  quantity: number;
+}
+
+export interface LocationInventory {
+  id: string;
+  locationId: string;
+  productId: string;
+  variants?: Record<string, number>;
+  legacyStock?: number;
+  updatedAt?: any;
+  updatedBy?: string;
+  updatedByName?: string;
+}

@@ -30,3 +30,18 @@ time out; if it does, retry with `FUNCTIONS_DISCOVERY_TIMEOUT=30` set.
 `.env.production` is intentionally local and ignored by Git (copy
 `.env.production.example` to create it).
 
+## Store locations
+
+Inventory quantities are stored per location under
+`locations/{locationId}/inventory/{productId}`. Prices, costs, and storefront
+availability remain business-wide. After deploying the updated functions and
+rules, open **Admin → Locations & Transfers**, add any extra locations, then
+click **Move existing stock to Main Store** once in each database (production
+and demo). This creates the default Main Store and transfers existing SKU stock
+into it.
+
+After migration, use product edits, purchases, and **Stock transfer** to move or
+receive stock. POS sales deduct from the selected selling location, while order
+approvals can split fulfillment across locations for staff with split access.
+Approval and split permissions are read from `staff/{uid}` and custom claims.
+

@@ -16,6 +16,9 @@ This project includes Firebase security rules that need to be deployed to your F
 5. **Admins only** can update/delete orders
 6. **Users** can read, create, and update their own user document
 7. **Admins only** can delete user documents
+8. **Staff** can read locations and their per-location inventory; **admins only** can write them
+9. **Admins only** can read stock transfers; transfers are written by Cloud Functions
+10. Staff can read their own `staff/{uid}` document to load approval and split permissions
 
 #### Storage Rules
 1. **Authenticated users** can read files

@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, enableNetwork, getDoc, getDocs, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { ArrowLeft, ArrowRight, Banknote, Box, Check, Download, Eye, Minus, PackageCheck, Pencil, Plus, Power, RotateCcw, Search, Store, Trash2, Truck } from 'lucide-react';
 import { toast } from 'sonner';
 import { db, functions } from '../lib/firebase';
-import { Product } from '../types';
-import { createManualSale, PaymentMethod, returnSaleItems, SaleLineInput } from '../lib/sales';
+import { Product, StoreLocation } from '../types';
+import { approveOrder, createManualSale, PaymentMethod, returnSaleItems, SaleLineInput, StockAllocationInput } from '../lib/sales';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -54,18 +54,32 @@ export interface Vendor {
 
 interface AdminOperationsProps {
   products: Product[];
+  locations: StoreLocation[];
   operatorId: string;
   operatorName: string;
   isManager: boolean;
   canSell?: boolean;
-  activeTab: 'overview' | 'orders' | 'inventory' | 'categories' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
+  canApproveOrders?: boolean;
+  canSplitOrders?: boolean;
+  activeTab: 'overview' | 'orders' | 'locations' | 'inventory' | 'categories' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
   onInventoryChanged: () => void;
   onPurchaseCostsChange?: (costs: Record<string, number>) => void;
 }
 
 const money = (value: number) => `₦${Number(value || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dateValue = (value: any) => value?.toDate ? value.toDate() : new Date(value || 0);
+const locationVariantStock = (data: any) => {
+  const variants = data?.variants && typeof data.variants === 'object' && !Array.isArray(data.variants) ? data.variants : {};
+  if (Object.keys(variants).length > 0) return variants;
+  const legacy = Math.max(0, Math.floor(Number(data?.legacyStock) || 0));
+  return legacy > 0 ? { '': legacy } : {};
+};
 const emptyVendorForm = { name: '', contactName: '', phone: '', email: '', address: '', notes: '' };
+const isOfflineError = (error: unknown) => {
+  const code = (error as { code?: string } | null)?.code;
+  const message = String((error as Error | null)?.message ?? error ?? '');
+  return code === 'unavailable' || code === 'offline' || /offline|network|internet connection/i.test(message);
+};
 type SalesDatePreset = 'today' | 'this_month' | 'last_month' | 'this_year' | 'custom';
 interface SalesByItemRow {
   productId: string;
@@ -156,7 +170,7 @@ const PURCHASE_STEPS = [
   { step: 3, label: 'Receipt details', hint: 'Choose the vendor, add a reference, then save, submit, or finalize.' },
 ] as const;
 
-export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, operatorId, operatorName, isManager, canSell = false, activeTab, onInventoryChanged, onPurchaseCostsChange }) => {
+export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, locations, operatorId, operatorName, isManager, canSell = false, canApproveOrders = false, canSplitOrders = false, activeTab, onInventoryChanged, onPurchaseCostsChange }) => {
   const [orders, setOrders] = useState<any[]>([]);
   const [sales, setSales] = useState<any[]>([]);
   const [returnRows, setReturnRows] = useState<any[]>([]);
@@ -167,6 +181,8 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const [editingPaymentAccount, setEditingPaymentAccount] = useState<BankAccount | null>(null);
   const [paymentForm, setPaymentForm] = useState({ bankName: '', accountName: '', accountNumber: '' });
   const [customerName, setCustomerName] = useState(DEFAULT_CUSTOMER_NAME);
+  const [posLocationId, setPosLocationId] = useState('');
+  const [posInventory, setPosInventory] = useState<Record<string, Record<string, number>>>({});
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [paymentAccountId, setPaymentAccountId] = useState('');
   const [manualLines, setManualLines] = useState<SaleLineInput[]>([]);
@@ -178,6 +194,8 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const [staffEmail, setStaffEmail] = useState('');
   const [staffRole, setStaffRole] = useState<'attendant' | 'manager' | 'customer'>('attendant');
   const [staffCanSell, setStaffCanSell] = useState(false);
+  const [staffCanApproveOrders, setStaffCanApproveOrders] = useState(true);
+  const [staffCanSplitOrders, setStaffCanSplitOrders] = useState(false);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [vendorDialogOpen, setVendorDialogOpen] = useState(false);
   const [editingVendor, setEditingVendor] = useState<Vendor | null>(null);
@@ -194,6 +212,8 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const [historyLimit, setHistoryLimit] = useState(6);
   const [newDraftDialogOpen, setNewDraftDialogOpen] = useState(false);
   const [newDraftVendorId, setNewDraftVendorId] = useState('');
+  const [newDraftLocationId, setNewDraftLocationId] = useState('');
+  const [purchaseLocationId, setPurchaseLocationId] = useState('');
   const [purchaseProductId, setPurchaseProductId] = useState('');
   const [purchaseProductSearch, setPurchaseProductSearch] = useState('');
   const [purchasePickerOpen, setPurchasePickerOpen] = useState(false);
@@ -208,10 +228,13 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const latestDraftInputRef = useRef<{ draftId: string; input: PurchaseDraftInput } | null>(null);
   const legacyDraftMigrationStartedRef = useRef<string | null>(null);
   const [editingPurchase, setEditingPurchase] = useState<any | null>(null);
-  const [purchaseEditDraft, setPurchaseEditDraft] = useState<{ vendorId: string; reference: string; notes: string; items: PurchaseLine[] } | null>(null);
+  const [purchaseEditDraft, setPurchaseEditDraft] = useState<{ locationId: string; vendorId: string; reference: string; notes: string; items: PurchaseLine[] } | null>(null);
   const [recordDialog, setRecordDialog] = useState<{ kind: 'order' | 'sale' | 'purchase'; record: any } | null>(null);
   const [editingPendingOrder, setEditingPendingOrder] = useState<any | null>(null);
   const [orderEditQuantities, setOrderEditQuantities] = useState<number[]>([]);
+  const [splitOrder, setSplitOrder] = useState<any | null>(null);
+  const [splitAllocations, setSplitAllocations] = useState<StockAllocationInput[]>([]);
+  const [splitInventory, setSplitInventory] = useState<Record<string, Record<string, number>>>({});
   const [datePreset, setDatePreset] = useState<SalesDatePreset>('today');
   const [customDateFrom, setCustomDateFrom] = useState(() => dateInputValue(new Date()));
   const [customDateTo, setCustomDateTo] = useState(() => dateInputValue(new Date()));
@@ -228,6 +251,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const [reportCategory, setReportCategory] = useState('all');
 
   const bankAccounts = useMemo(() => normalizeBankAccounts(paymentDetails), [paymentDetails]);
+  const activeLocations = useMemo(() => locations.filter((location) => location.status !== 'inactive'), [locations]);
+  const defaultLocationId = useMemo(() => activeLocations.find((location) => location.isDefault)?.id || activeLocations[0]?.id || '', [activeLocations]);
+  const locationNameFor = (locationId: string) => locations.find((location) => location.id === locationId)?.name || locationId || 'Unassigned';
+  const stockForVariant = (productId: string, variantId: string | null | undefined) => Math.max(0, Number(posInventory[productId]?.[variantId || ''] ?? 0));
   const posCategories = useMemo(() => {
     const unique = new Map<string, string>();
     for (const product of products) {
@@ -473,46 +500,67 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     return stats;
   }, [purchaseRows, vendors]);
 
+  const loadOperations = async () => {
+    const orderSnapshot = await getDocs(collection(db, 'orders'));
+    setOrders(orderSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+
+    // Attendants need the bank list to run the POS, and store settings are
+    // readable by any signed-in account.
+    const settingsSnapshot = await getDoc(doc(db, 'storeSettings', 'payment'));
+    const loadedPaymentDetails = settingsSnapshot.exists()
+      ? { ...emptyPaymentSettings, ...settingsSnapshot.data() } as StorePaymentSettings
+      : emptyPaymentSettings;
+    setPaymentDetails(loadedPaymentDetails);
+
+    if (isManager) {
+      const [salesSnapshot, purchasesSnapshot, vendorsSnapshot, returnsSnapshot, draftsSnapshot] = await Promise.all([
+        getDocs(collection(db, 'sales')),
+        getDocs(collection(db, 'purchases')),
+        getDocs(collection(db, 'vendors')),
+        getDocs(collection(db, 'saleReturns')),
+        getDocs(collection(db, 'purchaseDrafts')),
+      ]);
+      setSales(salesSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+      setPurchaseRows(purchasesSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+      setVendors(vendorsSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() } as Vendor)));
+      setReturnRows(returnsSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+      setPurchaseDrafts(draftsSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() } as PurchaseDraftDoc)));
+      const staffSnapshot = await getDocs(collection(db, 'staff'));
+      setStaffRows(staffSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
+    } else {
+      setSales([]);
+      setPurchaseRows([]);
+      setVendors([]);
+      setReturnRows([]);
+      setPurchaseDrafts([]);
+      setStaffRows([]);
+    }
+  };
+
+  const reportLoadError = (error: unknown) => {
+    console.error('Failed to load sales operations:', error);
+    if (isOfflineError(error)) {
+      toast.error('You appear to be offline. Check your connection and try again.');
+      return;
+    }
+    toast.error('Could not load order and sales records. Check Firestore permissions.');
+  };
+
   const refresh = async () => {
     setLoading(true);
     try {
-      const orderSnapshot = await getDocs(collection(db, 'orders'));
-      setOrders(orderSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
-
-      // Attendants need the bank list to run the POS, and store settings are
-      // readable by any signed-in account.
-      const settingsSnapshot = await getDoc(doc(db, 'storeSettings', 'payment'));
-      const loadedPaymentDetails = settingsSnapshot.exists()
-        ? { ...emptyPaymentSettings, ...settingsSnapshot.data() } as StorePaymentSettings
-        : emptyPaymentSettings;
-      setPaymentDetails(loadedPaymentDetails);
-
-      if (isManager) {
-        const [salesSnapshot, purchasesSnapshot, vendorsSnapshot, returnsSnapshot, draftsSnapshot] = await Promise.all([
-          getDocs(collection(db, 'sales')),
-          getDocs(collection(db, 'purchases')),
-          getDocs(collection(db, 'vendors')),
-          getDocs(collection(db, 'saleReturns')),
-          getDocs(collection(db, 'purchaseDrafts')),
-        ]);
-        setSales(salesSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
-        setPurchaseRows(purchasesSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
-        setVendors(vendorsSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() } as Vendor)));
-        setReturnRows(returnsSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
-        setPurchaseDrafts(draftsSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() } as PurchaseDraftDoc)));
-        const staffSnapshot = await getDocs(collection(db, 'staff'));
-        setStaffRows(staffSnapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })));
-      } else {
-        setSales([]);
-        setPurchaseRows([]);
-        setVendors([]);
-        setReturnRows([]);
-        setPurchaseDrafts([]);
-        setStaffRows([]);
-      }
+      await loadOperations();
     } catch (error) {
-      console.error('Failed to load sales operations:', error);
-      toast.error('Could not load order and sales records. Check Firestore permissions.');
+      if (!isOfflineError(error)) {
+        reportLoadError(error);
+        return;
+      }
+      try {
+        await enableNetwork(db);
+        await loadOperations();
+      } catch (retryError) {
+        reportLoadError(retryError);
+      }
     } finally {
       setLoading(false);
     }
@@ -550,6 +598,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
 
   const loadDraftIntoEditor = useCallback((draft: PurchaseDraftDoc) => {
     setActivePurchaseDraftId(draft.id);
+    setPurchaseLocationId(draft.locationId || defaultLocationId);
     setPurchaseLines(draft.items || []);
     setPurchaseVendorId(draft.vendorId || '');
     setPurchaseReference(draft.reference || '');
@@ -561,7 +610,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     setPurchasePickerOpen(false);
     setPurchaseStep((draft.items || []).length > 0 ? 2 : 1);
     latestDraftInputRef.current = null;
-  }, []);
+  }, [defaultLocationId]);
 
   // Live view of every manager's drafts so a handoff appears without a reload.
   useEffect(() => {
@@ -600,8 +649,9 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
         if (!cancelled && hasContent) {
           const vendor = vendors.find((entry) => entry.id === legacy.vendorId);
           const vendorName = vendor?.name || 'Vendor not recorded';
-          const draftId = await createPurchaseDraft(legacy.vendorId || '', vendorName, operatorId, operatorName);
+          const draftId = await createPurchaseDraft(legacy.vendorId || '', vendorName, defaultLocationId, operatorId, operatorName);
           await savePurchaseDraft(draftId, {
+            locationId: defaultLocationId,
             vendorId: legacy.vendorId,
             vendorName,
             reference: legacy.reference,
@@ -621,7 +671,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     };
     void migrate();
     return () => { cancelled = true; };
-  }, [isManager, operatorId, operatorName, loading, vendors]);
+  }, [isManager, operatorId, operatorName, loading, vendors, defaultLocationId]);
 
   // Autosave the open draft. A single debounced write keeps the shared draft in
   // sync without spamming Firestore while the operator types.
@@ -629,6 +679,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     if (!isManager || !operatorId || !activePurchaseDraftId || !activeDraftEditable) return;
     const vendor = vendors.find((entry) => entry.id === purchaseVendorId);
     const input: PurchaseDraftInput = {
+      locationId: purchaseLocationId,
       vendorId: purchaseVendorId,
       vendorName: vendor?.name || activePurchaseDraft?.vendorName || '',
       reference: purchaseReference,
@@ -642,7 +693,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
         .catch((error) => console.warn('Could not save the purchase draft:', error));
     }, 700);
     return () => { if (draftSaveTimer.current) clearTimeout(draftSaveTimer.current); };
-  }, [isManager, operatorId, operatorName, activePurchaseDraftId, activeDraftEditable, activePurchaseDraft?.vendorName, purchaseVendorId, purchaseReference, purchaseNotes, purchaseLines, vendors]);
+  }, [isManager, operatorId, operatorName, activePurchaseDraftId, activeDraftEditable, activePurchaseDraft?.vendorName, purchaseLocationId, purchaseVendorId, purchaseReference, purchaseNotes, purchaseLines, vendors]);
 
   // Flush any pending edit when the operator leaves or switches account.
   useEffect(() => {
@@ -667,6 +718,29 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       setPaymentAccountId(usable[0]?.id || '');
     }
   }, [bankAccounts, paymentMethod, paymentAccountId]);
+
+  useEffect(() => {
+    if (!posLocationId && defaultLocationId) setPosLocationId(defaultLocationId);
+    if (!purchaseLocationId && defaultLocationId) setPurchaseLocationId(defaultLocationId);
+    if (!newDraftLocationId && defaultLocationId) setNewDraftLocationId(defaultLocationId);
+  }, [defaultLocationId, posLocationId, purchaseLocationId, newDraftLocationId]);
+
+  useEffect(() => {
+    if (!posLocationId) {
+      setPosInventory({});
+      return;
+    }
+    const unsubscribe = onSnapshot(collection(db, 'locations', posLocationId, 'inventory'), (snapshot) => {
+      const next: Record<string, Record<string, number>> = {};
+      for (const entry of snapshot.docs) {
+        next[entry.id] = locationVariantStock(entry.data());
+      }
+      setPosInventory(next);
+    }, (error) => {
+      console.warn('Could not load location stock:', error);
+    });
+    return unsubscribe;
+  }, [posLocationId]);
 
   const persistBankAccounts = async (nextAccounts: BankAccount[], successMessage: string) => {
     const primary = nextAccounts[0];
@@ -750,9 +824,18 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     setBusy(true);
     try {
       const assignRole = httpsCallable(functions, 'setStaffRole');
-      await assignRole({ email: staffEmail, role: staffRole, canSell: staffRole !== 'customer' && staffCanSell });
+      await assignRole({
+        email: staffEmail,
+        role: staffRole,
+        canSell: staffRole !== 'customer' && staffCanSell,
+        canApproveOrders: staffRole !== 'customer' && staffCanApproveOrders,
+        canSplitOrders: staffRole !== 'customer' && staffCanSplitOrders,
+      });
       await refresh();
       setStaffEmail('');
+    setStaffCanSell(false);
+    setStaffCanApproveOrders(true);
+    setStaffCanSplitOrders(false);
       toast.success(`Role updated for ${staffEmail}. They may need to sign in again.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not update this account role.');
@@ -905,6 +988,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
 
   const draftInputFromEditor = (): PurchaseDraftInput | null => {
     const vendor = vendors.find((entry) => entry.id === purchaseVendorId);
+    if (!purchaseLocationId) {
+      toast.error('Choose the location receiving this purchase.');
+      return null;
+    }
     if (!vendor) {
       toast.error('Choose the vendor this purchase came from.');
       return null;
@@ -913,7 +1000,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       toast.error('Each line needs a quantity of at least 1 and a valid unit cost.');
       return null;
     }
-    return { vendorId: vendor.id, vendorName: vendor.name, reference: purchaseReference, notes: purchaseNotes, items: purchaseLines };
+    return { locationId: purchaseLocationId, vendorId: vendor.id, vendorName: vendor.name, reference: purchaseReference, notes: purchaseNotes, items: purchaseLines };
   };
 
   const startNewDraft = async () => {
@@ -922,10 +1009,15 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       toast.error('Choose a vendor for this draft.');
       return;
     }
+    if (!newDraftLocationId && !defaultLocationId) {
+      toast.error('Create a store location before starting a purchase draft.');
+      return;
+    }
     setBusy(true);
     try {
-      const draftId = await createPurchaseDraft(vendor.id, vendor.name, operatorId, operatorName);
+      const draftId = await createPurchaseDraft(vendor.id, vendor.name, newDraftLocationId || defaultLocationId, operatorId, operatorName);
       resetPurchaseEditor();
+      setPurchaseLocationId(newDraftLocationId || defaultLocationId);
       setActivePurchaseDraftId(draftId);
       setPurchaseVendorId(vendor.id);
       setNewDraftDialogOpen(false);
@@ -1053,6 +1145,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
   const openPurchaseEditor = (purchase: any) => {
     setEditingPurchase(purchase);
     setPurchaseEditDraft({
+      locationId: purchase.locationId || defaultLocationId,
       vendorId: purchase.vendorId || vendors.find((vendor) => vendor.name === (purchase.vendorName || purchase.supplier))?.id || '',
       reference: purchase.reference || '',
       notes: purchase.notes || '',
@@ -1067,7 +1160,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     if (!vendor) { toast.error('Choose a vendor for this receipt.'); return; }
     setBusy(true);
     try {
-      await revisePurchase(editingPurchase.id, purchaseEditDraft.items, vendor.id, vendor.name, purchaseEditDraft.reference, purchaseEditDraft.notes, operatorId, operatorName);
+      await revisePurchase(editingPurchase.id, purchaseEditDraft.items, vendor.id, vendor.name, purchaseEditDraft.reference, purchaseEditDraft.notes, purchaseEditDraft.locationId || defaultLocationId, operatorId, operatorName);
       setEditingPurchase(null);
       setPurchaseEditDraft(null);
       setRecordDialog(null);
@@ -1110,7 +1203,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       toast.error('Choose the size and color variant.');
       return;
     }
-    const stock = variant?.stock ?? product.stock ?? 0;
+    const stock = stockForVariant(product.id, variant?.id);
     const existingQuantity = manualLines.filter((line) => line.productId === product.id && line.variantId === (variant?.id || null)).reduce((sum, line) => sum + line.quantity, 0);
     if (lineQuantity < 1 || lineQuantity + existingQuantity > stock) {
       toast.error(`Only ${Math.max(0, stock - existingQuantity)} available for this selection.`);
@@ -1136,7 +1229,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     const line = manualLines[lineIndex];
     if (!line) return;
     const product = products.find((entry) => entry.id === line.productId);
-    const stock = product?.variants?.find((variant) => variant.id === line.variantId)?.stock ?? product?.stock ?? 0;
+    const stock = stockForVariant(line.productId, line.variantId);
     const matchingQuantity = manualLines
       .filter((entry) => entry.productId === line.productId && entry.variantId === line.variantId)
       .reduce((sum, entry) => sum + entry.quantity, 0);
@@ -1157,6 +1250,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
       toast.error('Add at least one item to the sale.');
       return;
     }
+    if (!posLocationId) {
+      toast.error('Choose the location for this sale.');
+      return;
+    }
     if (paymentMethod === 'bank_transfer' && !paymentAccountId) {
       toast.error('Choose which bank account received this transfer.');
       return;
@@ -1167,7 +1264,7 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
         type: priceAdjustmentMode,
         amount: Math.abs(priceAdjustment),
         reason: priceAdjustmentMode === 'none' ? '' : priceAdjustmentReason,
-      });
+      }, posLocationId);
       setManualLines([]);
       setCustomerName(DEFAULT_CUSTOMER_NAME);
       setPriceAdjustmentMode('none');
@@ -1187,12 +1284,88 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     if (!window.confirm('Confirm payment has been received and the items are available, then approve this order for packing?')) return;
     setBusy(true);
     try {
-      await httpsCallable(functions, 'completeOrder')({ orderId, paymentConfirmed: true });
+      await approveOrder(orderId, true);
       await refresh();
       onInventoryChanged();
       toast.success('Order approved, sale recorded, and sent to packing.');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not complete this order.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const splitStockFor = (locationId: string, productId: string, variantId: string | null | undefined) => Math.max(0, Number(splitInventory[`${locationId}:${productId}`]?.[variantId || ''] ?? 0));
+  const splitStockForFrom = (inventory: Record<string, Record<string, number>>, locationId: string, productId: string, variantId: string | null | undefined) => Math.max(0, Number(inventory[`${locationId}:${productId}`]?.[variantId || ''] ?? 0));
+
+  const openSplitDialog = async (order: any) => {
+    setBusy(true);
+    try {
+      const inventories: Record<string, Record<string, number>> = {};
+      await Promise.all(activeLocations.map(async (location) => {
+        const snapshot = await getDocs(collection(db, 'locations', location.id, 'inventory'));
+        for (const entry of snapshot.docs) inventories[`${location.id}:${entry.id}`] = locationVariantStock(entry.data());
+      }));
+      setSplitInventory(inventories);
+      const items = Array.isArray(order.items) ? order.items : [];
+      setSplitAllocations(items.map((item: any, itemIndex: number) => {
+        const quantity = Number(item.quantity) || 0;
+        const chosen = activeLocations.find((location) => splitStockForFrom(inventories, location.id, item.productId, item.variantId) >= quantity);
+        return {
+          itemIndex,
+          lines: activeLocations.map((location) => ({
+            locationId: location.id,
+            quantity: chosen?.id === location.id ? quantity : 0,
+          })),
+        };
+      }));
+      setSplitOrder(order);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not load location stock.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateSplitQuantity = (itemIndex: number, locationId: string, quantity: number) => {
+    setSplitAllocations((current) => current.map((allocation) => allocation.itemIndex !== itemIndex
+      ? allocation
+      : {
+        ...allocation,
+        lines: allocation.lines.map((line) => line.locationId === locationId ? { ...line, quantity: Math.max(0, Math.floor(quantity)) } : line),
+      }));
+  };
+
+  const submitSplitOrder = async () => {
+    if (!splitOrder) return;
+    const items = Array.isArray(splitOrder.items) ? splitOrder.items : [];
+    if (splitAllocations.length !== items.length) {
+      toast.error('Refresh the order and try again.');
+      return;
+    }
+    for (const allocation of splitAllocations) {
+      const item = items[allocation.itemIndex];
+      const lines = allocation.lines.filter((line) => line.quantity > 0);
+      const total = lines.reduce((sum, line) => sum + line.quantity, 0);
+      if (total !== Number(item.quantity)) {
+        toast.error(`${item.name}: allocate exactly ${item.quantity} unit${item.quantity === 1 ? '' : 's'}.`);
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      const allocations = splitAllocations.map((allocation) => ({
+        itemIndex: allocation.itemIndex,
+        lines: allocation.lines.filter((line) => line.quantity > 0),
+      }));
+      await approveOrder(splitOrder.id, true, allocations);
+      setSplitOrder(null);
+      setSplitAllocations([]);
+      await refresh();
+      onInventoryChanged();
+      toast.success('Split order approved, sale recorded, and sent to packing.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not approve this split order.');
     } finally {
       setBusy(false);
     }
@@ -1430,7 +1603,8 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                   <Button variant="outline" onClick={() => setRecordDialog({ kind: 'order', record: order })}><Eye className="mr-2 h-4 w-4" />View order</Button>
                   {isManager && <Button disabled={busy} variant="outline" onClick={() => openOrderEditor(order)}><Pencil className="mr-2 h-4 w-4" />Adjust items</Button>}
                   {Number(order.refundDue || 0) > 0 && isManager && <Button disabled={busy} onClick={() => void confirmOrderRefundSent(order)} className="bg-amber-700 text-white hover:bg-amber-800">Confirm refund sent</Button>}
-                  <Button disabled={busy || Number(order.refundDue || 0) > 0} onClick={() => void confirmOrder(order.id)} className="bg-emerald-700 text-white hover:bg-emerald-800"><PackageCheck className="mr-2 h-4 w-4" />Confirm payment & approve</Button>
+                  {canApproveOrders && <Button disabled={busy || Number(order.refundDue || 0) > 0} onClick={() => void confirmOrder(order.id)} className="bg-emerald-700 text-white hover:bg-emerald-800"><PackageCheck className="mr-2 h-4 w-4" />Confirm payment & approve</Button>}
+                  {canApproveOrders && canSplitOrders && <Button disabled={busy || Number(order.refundDue || 0) > 0} variant="outline" onClick={() => void openSplitDialog(order)}><Store className="mr-2 h-4 w-4" />Split & approve</Button>}
                   <Button disabled={busy} variant="outline" onClick={() => void cancelOrder(order.id)}>Cancel request</Button>
                 </div>
               </article>
@@ -1458,10 +1632,11 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
           <div className="order-2 grid content-start grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:order-1">
             {products.filter((product) => product.status !== 'inactive' && (posCategory === 'all' || normalizeCategoryName(product.category || '') === posCategory) && (product.name.toLowerCase().includes(posSearch.toLowerCase()) || String(product.category || '').toLowerCase().includes(posSearch.toLowerCase()))).map((product) => {
-              const inStock = product.status !== 'inactive' && !!product.variants?.length && product.variants.some((variant) => variant.stock > 0);
+              const inStock = product.status !== 'inactive' && !!product.variants?.length && product.variants.some((variant) => stockForVariant(product.id, variant.id) > 0);
               return <button key={product.id} type="button" disabled={!inStock} onClick={() => { setPosProduct(product); setPosVariantId(''); setPosQuantity('1'); }} className="overflow-hidden rounded-lg border border-gray-200 bg-white text-left transition-colors hover:border-gray-500 disabled:cursor-not-allowed disabled:opacity-50">
                 <div className="aspect-[4/3] bg-gray-100">{product.imageUrl ? <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" /> : <div className="flex h-full w-full items-center justify-center text-gray-300"><Box className="h-8 w-8" /></div>}</div>
-                <div className="p-3"><p className="line-clamp-2 min-h-10 text-sm font-semibold text-gray-900">{product.name}</p><div className="mt-2 flex items-center justify-between gap-2"><span className="text-sm font-bold">{money(product.price)}</span><span className="text-xs text-gray-500">{product.variants?.length ? `${product.variants.reduce((sum, variant) => sum + variant.stock, 0)} left` : 'Variation setup needed'}</span></div></div>
+                <div className="p-3"><p className="line-clamp-2 min-h-10 text-sm font-semibold text-gray-900">{product.name}</p><div className="mt-2 flex items-center justify-between gap-2"><span className="text-sm font-bold">{money(product.price)}</span><span className="text-xs text-gray-500">{product.variants?.length ? `${product.variants.reduce((sum, variant) => sum + stockForVariant(product.id, variant.id), 0)} left` : 'Variation setup needed'}
+</span></div></div>
               </button>;
             })}
           </div>
@@ -1470,8 +1645,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
             <div className="shrink-0 border-b border-gray-200 pb-4">
               <div className="mb-3 flex items-center justify-between"><h3 className="font-bold text-gray-900">Sale cart</h3><span className="text-sm text-gray-500">{manualLines.reduce((sum, line) => sum + line.quantity, 0)} items</span></div>
               <form onSubmit={submitManualSale} className="space-y-3">
-                <div className="space-y-1"><Label htmlFor="customerName">Customer (optional)</Label><Input id="customerName" value={customerName} onChange={(event) => setCustomerName(event.target.value)} onFocus={(event) => event.target.select()} placeholder={DEFAULT_CUSTOMER_NAME} /></div>
-                <div className="space-y-1"><Label htmlFor="paymentMethod">Payment method</Label><select id="paymentMethod" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">{paymentDetails.enabledPaymentMethods.map((method) => <option key={method} value={method}>{method === 'cash' ? 'Cash' : 'Bank transfer'}</option>)}</select></div>
+                                <div className="space-y-1"><Label htmlFor="customerName">Customer (optional)</Label><Input id="customerName" value={customerName} onChange={(event) => setCustomerName(event.target.value)} onFocus={(event) => event.target.select()} placeholder={DEFAULT_CUSTOMER_NAME} /></div>
+                <div className="space-y-1"><Label htmlFor="posLocation">Selling location</Label><select id="posLocation" value={posLocationId} onChange={(event) => { setPosLocationId(event.target.value); setManualLines([]); }} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="">Select location</option>{activeLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></div>
+                <div className="space-y-1"><Label htmlFor="paymentMethod">Payment method</Label>
+<select id="paymentMethod" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">{paymentDetails.enabledPaymentMethods.map((method) => <option key={method} value={method}>{method === 'cash' ? 'Cash' : 'Bank transfer'}</option>)}</select></div>
                 {paymentMethod === 'bank_transfer' && <div className="space-y-1"><Label htmlFor="posPaymentAccount">Paid into</Label><select id="posPaymentAccount" value={paymentAccountId} onChange={(event) => setPaymentAccountId(event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm">{enabledBankAccounts(bankAccounts).length === 0 ? <option value="">No bank account configured</option> : enabledBankAccounts(bankAccounts).map((account) => <option key={account.id} value={account.id}>{account.bankName} · {account.accountNumber}</option>)}</select></div>}
                 <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-3">
                   <div className="space-y-1"><Label htmlFor="adjustmentMode">Price adjustment</Label><select id="adjustmentMode" value={priceAdjustmentMode} onChange={(event) => setPriceAdjustmentMode(event.target.value as typeof priceAdjustmentMode)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="none">No adjustment</option><option value="discount">Discount</option><option value="surcharge">Surcharge (extra charge)</option></select></div>
@@ -1483,7 +1660,8 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
                   {priceAdjustment !== 0 && <div className="flex justify-between text-sm"><span className="text-gray-500">{priceAdjustmentMode === 'discount' ? 'Discount' : 'Surcharge'}</span><span className={priceAdjustmentMode === 'discount' ? 'text-emerald-700' : 'text-amber-700'}>{priceAdjustmentMode === 'discount' ? '−' : '+'}{money(Math.abs(priceAdjustment))}</span></div>}
                   <div className="flex items-center justify-between border-t border-gray-100 pt-2 text-lg font-bold"><span>Total</span><span className="tabular-nums">{money(manualNetTotal)}</span></div>
                 </div>
-                <Button type="submit" disabled={busy || manualLines.length === 0 || paymentDetails.enabledPaymentMethods.length === 0 || (paymentMethod === 'bank_transfer' && !paymentAccountId) || (priceAdjustmentMode !== 'none' && !priceAdjustmentReason.trim())} className="h-11 w-full bg-black text-white hover:bg-gray-800">{busy ? 'Saving sale...' : 'Complete sale'}</Button>
+                <Button type="submit" disabled={busy || !posLocationId || manualLines.length === 0 || paymentDetails.enabledPaymentMethods.length === 0 || (paymentMethod === 'bank_transfer' && !paymentAccountId) || (priceAdjustmentMode !== 'none' && !priceAdjustmentReason.trim())}
+ className="h-11 w-full bg-black text-white hover:bg-gray-800">{busy ? 'Saving sale...' : 'Complete sale'}</Button>
               </form>
             </div>
             {manualLines.length === 0 ? <div className="flex flex-1 items-center justify-center py-6 text-center text-sm text-gray-500">Choose a product to start this sale.</div> : <div className="max-h-[45vh] min-h-0 flex-1 divide-y divide-gray-100 overflow-y-auto xl:max-h-none">
@@ -1502,8 +1680,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
           <DialogHeader><DialogTitle>{posProduct?.name}</DialogTitle><DialogDescription>{posProduct?.category} · {money(posProduct?.price || 0)}</DialogDescription></DialogHeader>
           {posProduct && <div className="grid gap-5 sm:grid-cols-[180px_1fr]">{(posProduct.variants?.find((variant) => variant.id === posVariantId)?.imageUrl || posProduct.imageUrl) ? <img src={posProduct.variants?.find((variant) => variant.id === posVariantId)?.imageUrl || posProduct.imageUrl} alt={posProduct.name} className="aspect-[4/5] w-full rounded-lg bg-gray-100 object-cover" /> : <div className="flex aspect-[4/5] w-full items-center justify-center rounded-lg bg-gray-100 text-gray-300"><Box className="h-12 w-12" /></div>}<div className="space-y-4">
-            {!!posProduct.variants?.length && <fieldset className="space-y-2"><legend className="text-sm font-semibold">Available variations</legend><div className="grid gap-2">{posProduct.variants.map((variant) => <label key={variant.id} className={`flex cursor-pointer items-center justify-between rounded-md border px-3 py-2 text-sm ${posVariantId === variant.id ? 'border-black bg-gray-50' : 'border-gray-200'} ${variant.stock <= 0 ? 'cursor-not-allowed opacity-40' : ''}`}><span className="flex items-center gap-2"><input type="radio" name="pos-variant" disabled={variant.stock <= 0} checked={posVariantId === variant.id} onChange={() => setPosVariantId(variant.id)} />{getVariantLabel(variant, posProduct.variationAttributes)}</span><span className="text-xs text-gray-500">{variant.stock} available</span></label>)}</div></fieldset>}
-            <div className="space-y-2"><Label htmlFor="posQuantity">Quantity</Label><Input id="posQuantity" type="number" min="1" max={posProduct.variants?.find((variant) => variant.id === posVariantId)?.stock ?? posProduct.stock} value={posQuantity} onChange={(event) => setPosQuantity(event.target.value)} /></div>
+            {!!posProduct.variants?.length && <fieldset className="space-y-2"><legend className="text-sm font-semibold">Available variations</legend><div className="grid gap-2">{posProduct.variants.map((variant) => <label key={variant.id} className={`flex cursor-pointer items-center justify-between rounded-md border px-3 py-2 text-sm ${posVariantId === variant.id ? 'border-black bg-gray-50' : 'border-gray-200'} ${stockForVariant(posProduct.id, variant.id) <= 0 ? 'cursor-not-allowed opacity-40' : ''}`}><span className="flex items-center gap-2"><input type="radio" name="pos-variant" disabled={stockForVariant(posProduct.id, variant.id) <= 0} checked={posVariantId === variant.id} onChange={() => setPosVariantId(variant.id)} />{getVariantLabel(variant, posProduct.variationAttributes)}</span><span className="text-xs text-gray-500">{stockForVariant(posProduct.id, variant.id)} available</span></label>
+)}</div></fieldset>}
+            <div className="space-y-2"><Label htmlFor="posQuantity">Quantity</Label><Input id="posQuantity" type="number" min="1" max={stockForVariant(posProduct.id, posVariantId)}
+ value={posQuantity} onChange={(event) => setPosQuantity(event.target.value)} /></div>
           </div></div>}
           <DialogFooter><Button type="button" variant="outline" onClick={() => setPosProduct(null)}>Cancel</Button><Button type="button" disabled={!!posProduct?.variants?.length && !posVariantId} onClick={addManualLine}><Plus className="mr-2 h-4 w-4" />Add to sale cart</Button></DialogFooter>
         </DialogContent>
@@ -1561,7 +1741,8 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
               return <article key={draft.id} className={`flex flex-wrap items-center justify-between gap-3 py-4 ${isActive ? 'rounded-lg bg-gray-50/70 px-2' : ''}`}>
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2 font-semibold text-gray-900">{draftVendor}{draft.reference ? ` · ${draft.reference}` : ''}<span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${draftStatusClass[status]}`}>{draftStatusLabel[status]}</span></p>
-                  <p className="mt-1 text-xs text-gray-500">{dateValue(draft.updatedAt || draft.createdAt).toLocaleString()} · {(draft.items || []).length} line{(draft.items || []).length === 1 ? '' : 's'} · {draftUnits} unit{draftUnits === 1 ? '' : 's'} · Created by {staffNameFor(draft.createdBy, draft.createdByName)}</p>
+                  <p className="mt-1 text-xs text-gray-500">{dateValue(draft.updatedAt || draft.createdAt).toLocaleString()} · {(draft.items || []).length} line{(draft.items || []).length === 1 ? '' : 's'} · {draftUnits} unit{draftUnits === 1 ? '' : 's'} · {locationNameFor(draft.locationId || '')} · Created by {staffNameFor(draft.createdBy, draft.createdByName)}
+</p>
                   {status === 'pending_review' && draft.submittedBy && <p className="mt-1 text-xs text-amber-700">Submitted for review by {staffNameFor(draft.submittedBy, draft.submittedByName)}</p>}
                   {status === 'finalized' && <p className="mt-1 text-xs text-emerald-700">Finalized by {staffNameFor(draft.finalizedBy, draft.finalizedByName)}{draft.purchaseId ? ` · Receipt #${draft.purchaseId.slice(-8).toUpperCase()}` : ''}</p>}
                   {status === 'cancelled' && <p className="mt-1 text-xs text-red-700">Cancelled by {staffNameFor(draft.cancelledBy, draft.cancelledByName)}</p>}
@@ -1735,7 +1916,8 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
             </div>}
 
             {purchaseActiveStep === 3 && <form onSubmit={(event) => { event.preventDefault(); void submitActiveDraft(); }} className="space-y-5">
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="space-y-1.5"><Label htmlFor="purchaseLocation">Receiving location</Label><select id="purchaseLocation" value={purchaseLocationId} onChange={(event) => setPurchaseLocationId(event.target.value)} className="h-11 w-full rounded-md border border-input bg-white px-3 text-sm" required><option value="">Select location</option>{activeLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></div>
                 <div className="space-y-1.5"><Label htmlFor="purchaseVendor">Vendor</Label><select id="purchaseVendor" value={purchaseVendorId} onChange={(event) => setPurchaseVendorId(event.target.value)} className="h-11 w-full rounded-md border border-input bg-white px-3 text-sm" required><option value="">Select vendor</option>{vendors.filter((vendor) => vendor.status !== 'inactive').map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}</select></div>
                 <div className="space-y-1.5"><Label htmlFor="purchaseReference">Invoice / reference</Label><Input id="purchaseReference" value={purchaseReference} onChange={(event) => setPurchaseReference(event.target.value)} placeholder="Invoice number" className="h-11" /></div>
                 <div className="space-y-1.5"><Label htmlFor="purchaseNotes">Notes</Label><Input id="purchaseNotes" value={purchaseNotes} onChange={(event) => setPurchaseNotes(event.target.value)} placeholder="Optional notes" className="h-11" /></div>
@@ -1749,8 +1931,10 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <Button type="button" variant="outline" onClick={() => setPurchaseStep(2)} className="h-11"><ArrowLeft className="mr-2 h-4 w-4" />Back to lines</Button>
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button type="button" variant="outline" disabled={busy || vendors.length === 0 || !purchaseLinesValid} onClick={() => void submitActiveDraft()} className="h-11"><Check className="mr-2 h-4 w-4" />Submit for review</Button>
-                  <Button type="button" disabled={busy || vendors.length === 0 || !purchaseLinesValid} onClick={() => void finalizeActiveDraft()} className="h-11 bg-black text-white hover:bg-gray-800"><Truck className="mr-2 h-4 w-4" />{busy ? 'Receiving...' : 'Finalize & receive stock'}</Button>
+                  <Button type="button" variant="outline" disabled={busy || vendors.length === 0 || !purchaseLinesValid || !purchaseLocationId} onClick={() => void submitActiveDraft()}
+ className="h-11"><Check className="mr-2 h-4 w-4" />Submit for review</Button>
+                  <Button type="button" disabled={busy || vendors.length === 0 || !purchaseLinesValid || !purchaseLocationId} onClick={() => void finalizeActiveDraft()}
+ className="h-11 bg-black text-white hover:bg-gray-800"><Truck className="mr-2 h-4 w-4" />{busy ? 'Receiving...' : 'Finalize & receive stock'}</Button>
                 </div>
               </div>
             </form>}
@@ -1790,11 +1974,16 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
     <div className="mb-4"><h2 className="text-lg font-bold text-gray-900">Staff access</h2><p className="mt-1 text-sm text-gray-500">Accounts must sign up or log in once before you can assign a role.</p></div>
     <form onSubmit={assignStaffRole} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px_auto] sm:items-end">
       <div className="space-y-1"><Label htmlFor="staffEmail">Staff account email</Label><Input id="staffEmail" type="email" value={staffEmail} onChange={(event) => setStaffEmail(event.target.value)} placeholder="attendant@example.com" required /></div>
-      <div className="space-y-1"><Label htmlFor="staffRole">Role</Label><select id="staffRole" value={staffRole} onChange={(event) => { setStaffRole(event.target.value as typeof staffRole); if (event.target.value === 'customer') setStaffCanSell(false); }} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="attendant">Store attendant</option><option value="manager">Manager</option><option value="customer">Remove staff access</option></select></div>
+      <div className="space-y-1"><Label htmlFor="staffRole">Role</Label><select id="staffRole" value={staffRole} onChange={(event) => { setStaffRole(event.target.value as typeof staffRole); if (event.target.value === 'customer') { setStaffCanSell(false); setStaffCanApproveOrders(false); setStaffCanSplitOrders(false); } else { setStaffCanApproveOrders(true); setStaffCanSplitOrders(false); } }}
+ className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="attendant">Store attendant</option><option value="manager">Manager</option><option value="customer">Remove staff access</option></select></div>
       <Button type="submit" disabled={busy} className="h-10 bg-black text-white hover:bg-gray-800">Update access</Button>
-      <label className={`flex items-center gap-2 text-sm sm:col-span-3 ${staffRole === 'customer' ? 'cursor-not-allowed text-gray-400' : 'cursor-pointer text-gray-700'}`}><input type="checkbox" className="h-4 w-4 accent-black" disabled={staffRole === 'customer'} checked={staffRole !== 'customer' && staffCanSell} onChange={(event) => setStaffCanSell(event.target.checked)} /><Banknote className="h-4 w-4" /><span>Can make sales at the POS</span></label>
+      <div className="grid gap-2 sm:col-span-3">
+        <label className={`flex items-center gap-2 text-sm ${staffRole === 'customer' ? 'cursor-not-allowed text-gray-400' : 'cursor-pointer text-gray-700'}`}><input type="checkbox" className="h-4 w-4 accent-black" disabled={staffRole === 'customer'} checked={staffRole !== 'customer' && staffCanSell} onChange={(event) => setStaffCanSell(event.target.checked)} /><Banknote className="h-4 w-4" /><span>Can make sales at the POS</span></label>
+        <label className={`flex items-center gap-2 text-sm ${staffRole === 'customer' ? 'cursor-not-allowed text-gray-400' : 'cursor-pointer text-gray-700'}`}><input type="checkbox" className="h-4 w-4 accent-black" disabled={staffRole === 'customer'} checked={staffRole !== 'customer' && staffCanApproveOrders} onChange={(event) => setStaffCanApproveOrders(event.target.checked)} /><Check className="h-4 w-4" /><span>Can approve online orders</span></label>
+        <label className={`flex items-center gap-2 text-sm ${staffRole === 'customer' ? 'cursor-not-allowed text-gray-400' : 'cursor-pointer text-gray-700'}`}><input type="checkbox" className="h-4 w-4 accent-black" disabled={staffRole === 'customer'} checked={staffRole !== 'customer' && staffCanSplitOrders} onChange={(event) => setStaffCanSplitOrders(event.target.checked)} /><Store className="h-4 w-4" /><span>Can split orders across locations</span></label>
+      </div>
     </form>
-    <div className="mt-6 border-t border-gray-100 pt-5"><h3 className="text-sm font-semibold text-gray-900">Granted staff access</h3>{staffRows.length === 0 ? <p className="py-4 text-sm text-gray-500">No staff accounts have access yet.</p> : <div className="mt-2 divide-y divide-gray-100">{staffRows.map((staff) => <div key={staff.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="break-all text-sm font-medium text-gray-900">{staff.email || staff.id}</p><p className="mt-0.5 text-xs capitalize text-gray-500">{staff.role || 'staff'}{staff.canSell ? ' · POS enabled' : ''}</p></div><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revokeStaff(staff)}>Revoke access</Button></div>)}</div>}</div>
+    <div className="mt-6 border-t border-gray-100 pt-5"><h3 className="text-sm font-semibold text-gray-900">Granted staff access</h3>{staffRows.length === 0 ? <p className="py-4 text-sm text-gray-500">No staff accounts have access yet.</p> : <div className="mt-2 divide-y divide-gray-100">{staffRows.map((staff) => <div key={staff.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="break-all text-sm font-medium text-gray-900">{staff.email || staff.id}</p><p className="mt-0.5 text-xs capitalize text-gray-500">{staff.role || 'staff'}{staff.canSell ? ' · POS enabled' : ''}{staff.canApproveOrders ? ' · approvals enabled' : ''}{staff.canSplitOrders ? ' · splits enabled' : ''}</p></div><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revokeStaff(staff)}>Revoke access</Button></div>)}</div>}</div>
   </section>
 }
 
@@ -1865,11 +2054,20 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
               <option value="">Select vendor</option>
               {vendors.filter((vendor) => vendor.status !== 'inactive').map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}</option>)}
             </select>
+            <div className="space-y-1">
+              <Label htmlFor="newDraftLocation">Receiving location</Label>
+              <select id="newDraftLocation" value={newDraftLocationId} onChange={(event) => setNewDraftLocationId(event.target.value)} className="h-11 w-full rounded-md border border-input bg-white px-3 text-sm">
+                <option value="">Select location</option>
+                {activeLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+              </select>
+              {activeLocations.length === 0 && <p className="text-xs text-amber-700">Create a store location before receiving stock.</p>}
+            </div>
             {vendors.length === 0 && <p className="text-xs text-amber-700">Add a vendor first in the Vendors section before starting a draft.</p>}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setNewDraftDialogOpen(false)}>Cancel</Button>
-            <Button type="button" disabled={busy || !newDraftVendorId} onClick={() => void startNewDraft()} className="bg-black text-white hover:bg-gray-800">{busy ? 'Starting...' : 'Start draft'}</Button>
+            <Button type="button" disabled={busy || !newDraftVendorId || (!newDraftLocationId && !defaultLocationId)} onClick={() => void startNewDraft()}
+ className="bg-black text-white hover:bg-gray-800">{busy ? 'Starting...' : 'Start draft'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1905,6 +2103,31 @@ export const AdminOperations: React.FC<AdminOperationsProps> = ({ products, oper
             <Button type="button" variant="outline" disabled={busy} onClick={() => setEditingPendingOrder(null)}>Cancel</Button>
             <Button type="button" disabled={busy || orderEditQuantities.every((quantity) => quantity <= 0)} onClick={() => void saveOrderRevision()}>{busy ? 'Saving changes...' : 'Save adjusted order'}</Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!splitOrder} onOpenChange={(open) => { if (!open) { setSplitOrder(null); setSplitAllocations([]); } }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+          <DialogHeader><DialogTitle>Split order #{splitOrder?.id.slice(-8).toUpperCase()}</DialogTitle><DialogDescription>Enter how many units of each item come from each location. A line can only be split when you have split permission.</DialogDescription></DialogHeader>
+          {splitOrder && <div className="space-y-4">
+            {(splitOrder.items || []).map((item: any, itemIndex: number) => {
+              const allocation = splitAllocations.find((entry) => entry.itemIndex === itemIndex);
+              const allocated = allocation?.lines.reduce((sum, line) => sum + line.quantity, 0) || 0;
+              const required = Number(item.quantity) || 0;
+              return <div key={`${item.productId}-${item.variantId}-${itemIndex}`} className={`rounded-lg border p-3 ${allocated === required ? 'border-gray-200' : 'border-amber-300 bg-amber-50/40'}`}>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-gray-900">{item.name} <span className="font-normal text-gray-500">{item.variantLabel || ''}</span></p><p className="text-xs text-gray-600">{allocated} / {required} allocated</p></div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {activeLocations.map((location) => {
+                    const quantity = allocation?.lines.find((line) => line.locationId === location.id)?.quantity || 0;
+                    const available = splitStockFor(location.id, item.productId, item.variantId);
+                    return <label key={location.id} className="flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-xs"><span className="min-w-0 flex-1"><span className="block truncate font-medium text-gray-800">{location.name}</span><span className="text-gray-500">{available} available</span></span><Input type="number" min="0" max={available} value={quantity} onChange={(event) => updateSplitQuantity(itemIndex, location.id, Number(event.target.value))} className="h-9 w-20 text-center" aria-label={`${item.name} quantity from ${location.name}`} /></label>;
+                  })}
+                </div>
+              </div>;
+            })}
+            {activeLocations.length === 0 && <p className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">Create an active store location before splitting an order.</p>}
+          </div>}
+          <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={() => { setSplitOrder(null); setSplitAllocations([]); }}>Cancel</Button><Button type="button" disabled={busy || activeLocations.length === 0} onClick={() => void submitSplitOrder()} className="bg-emerald-700 text-white hover:bg-emerald-800">{busy ? 'Approving...' : 'Approve split order'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

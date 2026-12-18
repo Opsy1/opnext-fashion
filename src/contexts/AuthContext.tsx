@@ -22,6 +22,8 @@ interface AuthContextType {
   canAccessAdmin: boolean;
   isAdmin: boolean;
   canSell: boolean;
+  canApproveOrders: boolean;
+  canSplitOrders: boolean;
   profile: UserProfile | null;
   accountName: string;
 }
@@ -37,26 +39,33 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<StaffRole>('customer');
   const [canSell, setCanSell] = useState(false);
+  const [canApproveOrders, setCanApproveOrders] = useState(false);
+  const [canSplitOrders, setCanSplitOrders] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
 
   useEffect(() => {
     let unsubscribeProfile: (() => void) | undefined;
+    let unsubscribeStaff: (() => void) | undefined;
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       unsubscribeProfile?.();
       unsubscribeProfile = undefined;
+      unsubscribeStaff?.();
+      unsubscribeStaff = undefined;
 
       if (currentUser) {
         const token = await currentUser.getIdTokenResult(true);
-        const storedRole = token.claims.manager === true
-          ? 'manager'
-          : token.claims.attendant === true
-            ? 'attendant'
-            : undefined;
-        setRole(currentUser.email === 'opefayemi1@gmail.com'
-          ? 'manager'
-          : (storedRole === 'manager' || storedRole === 'attendant' ? storedRole : 'customer'));
-        setCanSell(currentUser.email === 'opefayemi1@gmail.com' || token.claims.canSell === true);
+        const isOwner = currentUser.email === 'opefayemi1@gmail.com';
+        const applyPermissions = (staffData?: Record<string, unknown> | null) => {
+          const manager = isOwner || token.claims.manager === true || staffData?.role === 'manager';
+          const attendant = !manager && (token.claims.attendant === true || staffData?.role === 'attendant');
+          setRole(manager ? 'manager' : attendant ? 'attendant' : 'customer');
+          setCanSell(manager || token.claims.canSell === true || staffData?.canSell === true);
+          setCanApproveOrders(manager || token.claims.canApproveOrders === true || staffData?.canApproveOrders === true);
+          setCanSplitOrders(manager || token.claims.canSplitOrders === true || staffData?.canSplitOrders === true);
+        };
+        applyPermissions(null);
+
         try {
           const userRef = doc(db, 'users', currentUser.uid);
           await setDoc(userRef, {
@@ -69,14 +78,22 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
         } catch (error) {
           console.error("Error saving user data to Firestore:", error);
         }
+
         unsubscribeProfile = onSnapshot(doc(db, 'users', currentUser.uid), (snapshot) => {
           setProfile(snapshot.exists() ? (snapshot.data() as UserProfile) : null);
         }, (error) => {
           console.error("Error loading user profile:", error);
         });
+        unsubscribeStaff = onSnapshot(doc(db, 'staff', currentUser.uid), (snapshot) => {
+          applyPermissions(snapshot.exists() ? (snapshot.data() as Record<string, unknown>) : null);
+        }, (error) => {
+          console.warn("Could not load staff permissions:", error);
+        });
       } else {
         setRole('customer');
         setCanSell(false);
+        setCanApproveOrders(false);
+        setCanSplitOrders(false);
         setProfile(null);
       }
       setLoading(false);
@@ -84,6 +101,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
 
     return () => {
       unsubscribeProfile?.();
+      unsubscribeStaff?.();
       unsubscribe();
     };
   }, []);
@@ -106,6 +124,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }: AuthProv
     canAccessAdmin: isManager || isAttendant,
     isAdmin: isManager,
     canSell,
+    canApproveOrders,
+    canSplitOrders,
     profile,
     accountName,
   };

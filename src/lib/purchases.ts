@@ -10,11 +10,13 @@ export interface PurchaseLine {
   variantAttributes?: Record<string, string>;
   quantity: number;
   unitCost: number;
+  locationId?: string;
 }
 
 export type PurchaseDraftStatus = 'draft' | 'pending_review' | 'finalized' | 'cancelled';
 
 export interface PurchaseDraftInput {
+  locationId: string;
   vendorId: string;
   vendorName: string;
   reference: string;
@@ -44,22 +46,66 @@ export interface PurchaseDraftDoc extends PurchaseDraftInput {
   cancelledAt?: any;
 }
 
+const DEFAULT_LOCATION_ID = 'main';
 const quantityOf = (value: unknown) => Math.max(0, Math.floor(Number(value) || 0));
 const totalOf = (items: PurchaseLine[]) => items.reduce((sum, item) => sum + Number(item.unitCost) * quantityOf(item.quantity), 0);
+const locationOf = (line: PurchaseLine, fallback?: string) => String(line.locationId || fallback || DEFAULT_LOCATION_ID);
 
 // A receipt/draft is only safe to apply to stock when it names a vendor and
 // every line carries a whole quantity and a non-negative unit cost.
-const assertPurchaseReady = (items: PurchaseLine[], vendorId: string) => {
+const assertPurchaseReady = (items: PurchaseLine[], vendorId: string, locationId: string) => {
   if (!items.length) throw new Error('Add at least one SKU to this purchase.');
   if (!vendorId) throw new Error('Choose the vendor this purchase came from.');
+  if (!locationId) throw new Error('Choose the location receiving this purchase.');
   if (items.some((item) => quantityOf(item.quantity) < 1)) throw new Error('Every purchase quantity must be at least one.');
   if (items.some((item) => Number(item.unitCost) < 0 || !Number.isFinite(Number(item.unitCost)))) throw new Error('Purchase unit cost must be zero or greater.');
+};
+
+const stockMapOf = (value: unknown) => {
+  const result: Record<string, number> = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
+  for (const [variantId, quantity] of Object.entries(value as Record<string, unknown>)) {
+    result[variantId] = quantityOf(quantity);
+  }
+  return result;
+};
+
+const loadLocation = async (transaction: Transaction, locationId: string, requireActive = true) => {
+  const snapshot = await transaction.get(doc(db, 'locations', locationId));
+  if (!snapshot.exists()) throw new Error('The selected receiving location no longer exists.');
+  if (requireActive && snapshot.data().status === 'inactive') throw new Error('The selected receiving location is inactive.');
+};
+
+const applyLocationDelta = async (
+  transaction: Transaction,
+  locationId: string,
+  productId: string,
+  variantId: string,
+  delta: number,
+  productName: string,
+) => {
+  const inventoryRef = doc(db, 'locations', locationId, 'inventory', productId);
+  const snapshot = await transaction.get(inventoryRef);
+  const inventory = snapshot.exists() ? snapshot.data() : { locationId, productId, variants: {}, legacyStock: 0 };
+  const variants = stockMapOf(inventory.variants);
+  const nextStock = quantityOf(variants[variantId]) + delta;
+  if (nextStock < 0) throw new Error(`${productName}: insufficient stock at ${locationId} for this adjustment.`);
+  variants[variantId] = nextStock;
+  transaction.set(inventoryRef, {
+    ...inventory,
+    locationId,
+    productId,
+    variants,
+    legacyStock: quantityOf(inventory.legacyStock),
+    updatedAt: new Date(),
+  }, { merge: true });
 };
 
 // Increments every variation's stock and snapshots the latest unit cost. Shared
 // by the direct receipt flow and by finalizing a saved draft so both paths apply
 // inventory identically.
-const applyReceiptToInventory = async (transaction: Transaction, items: PurchaseLine[]) => {
+const applyReceiptToInventory = async (transaction: Transaction, items: PurchaseLine[], locationId: string) => {
+  await loadLocation(transaction, locationId);
   const productRefs = new Map(
     [...new Set(items.map((item) => item.productId))]
       .map((productId) => [productId, doc(db, 'products', productId)] as const),
@@ -106,6 +152,9 @@ const applyReceiptToInventory = async (transaction: Transaction, items: Purchase
       costPrice: product.costPrice,
     });
   }
+  for (const item of items) {
+    await applyLocationDelta(transaction, locationOf(item, locationId), item.productId, item.variantId!, quantityOf(item.quantity), item.productName);
+  }
 };
 
 export const receivePurchase = async (
@@ -114,15 +163,16 @@ export const receivePurchase = async (
   vendorName: string,
   reference: string,
   notes: string,
+  locationId: string,
   receivedBy: string,
   receivedByName: string,
 ) => {
-  assertPurchaseReady(items, vendorId);
-
+  assertPurchaseReady(items, vendorId, locationId);
+  const locatedItems = items.map((item) => ({ ...item, locationId: locationOf(item, locationId) }));
   const purchaseRef = doc(collection(db, 'purchases'));
 
   await runTransaction(db, async (transaction) => {
-    await applyReceiptToInventory(transaction, items);
+    await applyReceiptToInventory(transaction, locatedItems, locationId);
 
     transaction.set(purchaseRef, {
       vendorId,
@@ -130,7 +180,8 @@ export const receivePurchase = async (
       supplier: vendorName.trim(),
       reference: reference.trim(),
       notes: notes.trim(),
-      items,
+      locationId,
+      items: locatedItems,
       totalCost: totalOf(items),
       receivedBy,
       receivedByName,
@@ -145,6 +196,7 @@ export const receivePurchase = async (
 export const createPurchaseDraft = async (
   vendorId: string,
   vendorName: string,
+  locationId: string,
   createdBy: string,
   createdByName: string,
 ) => {
@@ -153,6 +205,7 @@ export const createPurchaseDraft = async (
     transaction.set(draftRef, {
       vendorId,
       vendorName: vendorName.trim(),
+      locationId,
       reference: '',
       notes: '',
       items: [],
@@ -185,6 +238,7 @@ export const savePurchaseDraft = async (
     const status = snapshot.data().status as PurchaseDraftStatus | undefined;
     if (status === 'finalized' || status === 'cancelled') return;
     transaction.update(draftRef, {
+      locationId: input.locationId,
       vendorId: input.vendorId,
       vendorName: input.vendorName.trim(),
       reference: input.reference,
@@ -210,7 +264,7 @@ export const submitPurchaseDraft = async (
     const draft = snapshot.data();
     if (draft.status === 'finalized') throw new Error('This draft has already been finalized.');
     if (draft.status === 'cancelled') throw new Error('This draft was cancelled.');
-    assertPurchaseReady((draft.items || []) as PurchaseLine[], draft.vendorId);
+    assertPurchaseReady((draft.items || []) as PurchaseLine[], draft.vendorId, draft.locationId || DEFAULT_LOCATION_ID);
     transaction.update(draftRef, {
       status: 'pending_review',
       submittedBy,
@@ -238,10 +292,11 @@ export const finalizePurchaseDraft = async (
     const draft = snapshot.data();
     if (draft.status === 'finalized') throw new Error('This draft has already been finalized.');
     if (draft.status === 'cancelled') throw new Error('This cancelled draft cannot be finalized.');
-    const items = (draft.items || []) as PurchaseLine[];
-    assertPurchaseReady(items, draft.vendorId);
+    const locationId = draft.locationId || DEFAULT_LOCATION_ID;
+    const items = ((draft.items || []) as PurchaseLine[]).map((item) => ({ ...item, locationId: locationOf(item, locationId) }));
+    assertPurchaseReady(items, draft.vendorId, locationId);
 
-    await applyReceiptToInventory(transaction, items);
+    await applyReceiptToInventory(transaction, items, locationId);
 
     transaction.set(purchaseRef, {
       vendorId: draft.vendorId,
@@ -249,6 +304,7 @@ export const finalizePurchaseDraft = async (
       supplier: String(draft.vendorName || '').trim(),
       reference: String(draft.reference || '').trim(),
       notes: String(draft.notes || '').trim(),
+      locationId,
       items,
       totalCost: totalOf(items),
       receivedBy: finalizedBy,
@@ -312,11 +368,13 @@ export const revisePurchase = async (
   vendorName: string,
   reference: string,
   notes: string,
+  locationId: string,
   updatedBy: string,
   updatedByName: string,
 ) => {
   if (!items.length) throw new Error('A receipt needs at least one item. Use Reverse receipt to cancel it completely.');
   if (!vendorId) throw new Error('Choose a vendor.');
+  if (!locationId) throw new Error('Choose the location receiving this purchase.');
   if (items.some((item) => quantityOf(item.quantity) < 1 || !Number.isFinite(Number(item.unitCost)) || Number(item.unitCost) < 0)) throw new Error('Check each item quantity and unit cost.');
   const purchaseRef = doc(db, 'purchases', purchaseId);
   await runTransaction(db, async (transaction) => {
@@ -325,7 +383,9 @@ export const revisePurchase = async (
     const purchase = purchaseSnapshot.data();
     if (purchase.status === 'reversed') throw new Error('A reversed receipt cannot be edited.');
     const oldItems = (purchase.items || []) as PurchaseLine[];
-    const productIds = [...new Set([...oldItems, ...items].map((item) => item.productId))];
+    const purchaseLocationId = purchase.locationId || DEFAULT_LOCATION_ID;
+    const locatedItems = items.map((item) => ({ ...item, locationId: locationOf(item, locationId) }));
+    const productIds = [...new Set([...oldItems, ...locatedItems].map((item) => item.productId))];
     const productRefs = new Map(productIds.map((id) => [id, doc(db, 'products', id)]));
     const productSnapshots = new Map<string, Record<string, any>>();
     for (const [id, ref] of productRefs) {
@@ -336,15 +396,27 @@ export const revisePurchase = async (
 
     const deltas = new Map<string, number>();
     const costUpdates = new Map<string, number>();
-    for (const line of oldItems) if (line.variantId) {
+    const inventoryDeltas = new Map<string, { locationId: string; productId: string; variantId: string; delta: number; name: string }>();
+    for (const line of oldItems) {
+      if (!line.variantId) continue;
       const key = `${line.productId}:${line.variantId}`;
       deltas.set(key, (deltas.get(key) || 0) - quantityOf(line.quantity));
+      const itemLocationId = locationOf(line, purchaseLocationId);
+      const inventoryKey = `${itemLocationId}:${key}`;
+      const current = inventoryDeltas.get(inventoryKey) || { locationId: itemLocationId, productId: line.productId, variantId: line.variantId, delta: 0, name: line.productName };
+      current.delta -= quantityOf(line.quantity);
+      inventoryDeltas.set(inventoryKey, current);
     }
-    for (const line of items) {
+    for (const line of locatedItems) {
       if (!line.variantId) throw new Error(`${line.productName}: a variation is required.`);
       const key = `${line.productId}:${line.variantId}`;
       deltas.set(key, (deltas.get(key) || 0) + quantityOf(line.quantity));
       costUpdates.set(key, Number(line.unitCost));
+      const itemLocationId = locationOf(line, locationId);
+      const inventoryKey = `${itemLocationId}:${key}`;
+      const current = inventoryDeltas.get(inventoryKey) || { locationId: itemLocationId, productId: line.productId, variantId: line.variantId, delta: 0, name: line.productName };
+      current.delta += quantityOf(line.quantity);
+      inventoryDeltas.set(inventoryKey, current);
     }
 
     const updatedProducts = new Map<string, Record<string, any>>();
@@ -366,9 +438,14 @@ export const revisePurchase = async (
       updatedProducts.set(productId, { ...product, variants, stock, isAvailable: stock > 0 });
     }
     for (const [productId, product] of updatedProducts) transaction.update(productRefs.get(productId)!, { variants: product.variants, stock: product.stock, isAvailable: product.isAvailable });
+    for (const change of inventoryDeltas.values()) {
+      if (!change.delta) continue;
+      await loadLocation(transaction, change.locationId, change.delta > 0);
+      await applyLocationDelta(transaction, change.locationId, change.productId, change.variantId, change.delta, change.name);
+    }
 
     const totalCost = items.reduce((sum, item) => sum + Number(item.unitCost) * quantityOf(item.quantity), 0);
-    transaction.update(purchaseRef, { vendorId, vendorName: vendorName.trim(), supplier: vendorName.trim(), reference: reference.trim(), notes: notes.trim(), items, totalCost, updatedAt: new Date(), updatedBy, updatedByName });
+    transaction.update(purchaseRef, { locationId, vendorId, vendorName: vendorName.trim(), supplier: vendorName.trim(), reference: reference.trim(), notes: notes.trim(), items: locatedItems, totalCost, updatedAt: new Date(), updatedBy, updatedByName });
   });
 };
 
@@ -380,6 +457,7 @@ export const reversePurchase = async (purchaseId: string, reversedBy: string, re
     const purchase = purchaseSnapshot.data();
     if (purchase.status === 'reversed') throw new Error('This receipt has already been reversed.');
     const items = (purchase.items || []) as PurchaseLine[];
+    const purchaseLocationId = purchase.locationId || DEFAULT_LOCATION_ID;
     const productRefs = new Map([...new Set(items.map((item) => item.productId))].map((id) => [id, doc(db, 'products', id)]));
     const products = new Map<string, Record<string, any>>();
     for (const [id, ref] of productRefs) {
@@ -388,10 +466,16 @@ export const reversePurchase = async (purchaseId: string, reversedBy: string, re
       products.set(id, snapshot.data());
     }
     const quantities = new Map<string, number>();
+    const locationQuantities = new Map<string, { locationId: string; productId: string; variantId: string; quantity: number; name: string }>();
     for (const line of items) {
       if (!line.variantId) throw new Error(`${line.productName}: the variation is missing, so this receipt cannot be safely reversed.`);
       const key = `${line.productId}:${line.variantId}`;
       quantities.set(key, (quantities.get(key) || 0) + quantityOf(line.quantity));
+      const itemLocationId = locationOf(line, purchaseLocationId);
+      const locationKey = `${itemLocationId}:${key}`;
+      const current = locationQuantities.get(locationKey) || { locationId: itemLocationId, productId: line.productId, variantId: line.variantId, quantity: 0, name: line.productName };
+      current.quantity += quantityOf(line.quantity);
+      locationQuantities.set(locationKey, current);
     }
     const updated = new Map<string, Record<string, any>>();
     for (const [key, quantity] of quantities) {
@@ -410,6 +494,10 @@ export const reversePurchase = async (purchaseId: string, reversedBy: string, re
       updated.set(productId, { ...product, variants, stock, isAvailable: stock > 0 });
     }
     for (const [productId, product] of updated) transaction.update(productRefs.get(productId)!, { variants: product.variants, stock: product.stock, isAvailable: product.isAvailable });
+    for (const change of locationQuantities.values()) {
+      await loadLocation(transaction, change.locationId, false);
+      await applyLocationDelta(transaction, change.locationId, change.productId, change.variantId, -change.quantity, change.name);
+    }
     transaction.update(purchaseRef, { status: 'reversed', reversedAt: new Date(), reversedBy, reversedByName });
   });
 };

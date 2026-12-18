@@ -136,6 +136,221 @@ function quantityOf(value) {
   return Math.max(0, Math.floor(Number(value) || 0));
 }
 
+const DEFAULT_LOCATION_ID = 'main';
+const DEFAULT_LOCATION_NAME = 'Main Store';
+
+function stockMapOf(value) {
+  const result = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
+  for (const [variantId, quantity] of Object.entries(value)) {
+    result[variantId] = quantityOf(quantity);
+  }
+  return result;
+}
+
+function inventoryKey(locationId, productId) {
+  return `${locationId}::${productId}`;
+}
+
+async function commitWrites(db, writes) {
+  for (let index = 0; index < writes.length; index += 400) {
+    const batch = db.batch();
+    for (const write of writes.slice(index, index + 400)) {
+      batch.set(write.ref, write.data, write.options || {});
+    }
+    await batch.commit();
+  }
+}
+
+async function loadProductSnapshots(transaction, db, productIds) {
+  const products = new Map();
+  for (const productId of [...new Set(productIds)]) {
+    const snapshot = await transaction.get(db.doc(`products/${productId}`));
+    if (!snapshot.exists) throw new HttpsError('not-found', 'A product in this operation no longer exists.');
+    products.set(productId, snapshot.data());
+  }
+  return products;
+}
+
+async function loadLocations(transaction, db, locationIds, requireActive = true) {
+  const locations = new Map();
+  for (const locationId of [...new Set(locationIds)]) {
+    if (!locationId) throw new HttpsError('failed-precondition', 'Choose a location for this stock movement.');
+    const snapshot = await transaction.get(db.doc(`locations/${locationId}`));
+    if (!snapshot.exists) throw new HttpsError('not-found', 'The selected location no longer exists.');
+    const location = { ...snapshot.data(), id: snapshot.id };
+    if (requireActive && location.status === 'inactive') {
+      throw new HttpsError('failed-precondition', `${location.name || location.id} is inactive and cannot be used for new stock movements.`);
+    }
+    locations.set(locationId, location);
+  }
+  return locations;
+}
+
+async function loadInventorySnapshots(transaction, db, pairs) {
+  const inventories = new Map();
+  const seen = new Set();
+  for (const pair of pairs) {
+    const key = inventoryKey(pair.locationId, pair.productId);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const snapshot = await transaction.get(db.doc(`locations/${pair.locationId}/inventory/${pair.productId}`));
+    inventories.set(key, snapshot.exists
+      ? { ...snapshot.data(), locationId: pair.locationId, productId: pair.productId }
+      : { locationId: pair.locationId, productId: pair.productId, variants: {}, legacyStock: 0 });
+  }
+  return inventories;
+}
+
+function applyAggregateDelta(product, variantId, delta, itemName, variantLabel) {
+  const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+  if (!hasVariants) {
+    const nextStock = quantityOf(product.stock) + delta;
+    if (nextStock < 0) {
+      throw new HttpsError('failed-precondition', `${itemName || 'Item'} has insufficient aggregate stock.`);
+    }
+    return { stock: nextStock, isAvailable: nextStock > 0 };
+  }
+  const variants = [...product.variants];
+  const index = variants.findIndex((entry) => entry.id === variantId);
+  if (index < 0) {
+    throw new HttpsError('failed-precondition', `${itemName || 'Item'}: configure variation-level inventory before moving this stock.`);
+  }
+  const nextStock = quantityOf(variants[index].stock) + delta;
+  if (nextStock < 0) {
+    throw new HttpsError('failed-precondition', `${itemName || 'Item'} (${variantLabel || variants[index].label || 'variant'}) has insufficient aggregate stock.`);
+  }
+  variants[index] = { ...variants[index], stock: nextStock };
+  const stock = variants.reduce((sum, entry) => sum + quantityOf(entry.stock), 0);
+  return { variants, stock, isAvailable: stock > 0 };
+}
+
+function applyInventoryDeltas(productSnapshots, inventorySnapshots, deltas) {
+  const products = new Map();
+  const inventories = new Map();
+  for (const delta of deltas) {
+    const quantity = quantityOf(delta.quantity);
+    if (quantity < 1) throw new HttpsError('invalid-argument', 'Stock quantities must be at least one.');
+    const step = delta.direction < 0 ? -quantity : quantity;
+    const product = products.get(delta.productId) || productSnapshots.get(delta.productId);
+    if (!product) throw new HttpsError('not-found', 'A product in this operation could not be loaded.');
+    if (step < 0 && product.status === 'inactive') {
+      throw new HttpsError('failed-precondition', `${delta.name || 'Item'} is inactive and cannot be sold or transferred.`);
+    }
+
+    const aggregate = applyAggregateDelta(product, delta.variantId, step, delta.name, delta.variantLabel);
+    products.set(delta.productId, { ...product, ...aggregate });
+
+    const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+    const key = inventoryKey(delta.locationId, delta.productId);
+    const inventory = inventories.get(key) || inventorySnapshots.get(key)
+      || { locationId: delta.locationId, productId: delta.productId, variants: {}, legacyStock: 0 };
+    const variants = stockMapOf(inventory.variants);
+    let legacyStock = quantityOf(inventory.legacyStock);
+    if (hasVariants) {
+      const nextLocationStock = quantityOf(variants[delta.variantId]) + step;
+      if (nextLocationStock < 0) {
+        throw new HttpsError('failed-precondition', `${delta.name || 'Item'} (${delta.variantLabel || 'variant'}) has insufficient stock at ${delta.locationName || delta.locationId}.`);
+      }
+      variants[delta.variantId] = nextLocationStock;
+    } else {
+      const nextLocationStock = legacyStock + step;
+      if (nextLocationStock < 0) {
+        throw new HttpsError('failed-precondition', `${delta.name || 'Item'} has insufficient stock at ${delta.locationName || delta.locationId}.`);
+      }
+      legacyStock = nextLocationStock;
+    }
+    inventories.set(key, { ...inventory, locationId: delta.locationId, productId: delta.productId, variants, legacyStock });
+  }
+  return { products, inventories };
+}
+
+function writeInventoryUpdates(transaction, db, products, inventories, actor, now) {
+  for (const [productId, product] of products) {
+    transaction.update(db.doc(`products/${productId}`), {
+      ...(Array.isArray(product.variants) ? { variants: product.variants } : {}),
+      stock: quantityOf(product.stock),
+      isAvailable: quantityOf(product.stock) > 0,
+    });
+  }
+  for (const inventory of inventories.values()) {
+    transaction.set(db.doc(`locations/${inventory.locationId}/inventory/${inventory.productId}`), {
+      ...inventory,
+      locationId: inventory.locationId,
+      productId: inventory.productId,
+      variants: stockMapOf(inventory.variants),
+      legacyStock: quantityOf(inventory.legacyStock),
+      updatedAt: now,
+      updatedBy: actor?.uid || null,
+      updatedByName: actor?.name || null,
+    }, { merge: true });
+  }
+}
+
+async function staffPermissions(request) {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to continue.');
+  const db = databaseFor(request);
+  const uid = request.auth.uid;
+  const role = await resolveRole(db, uid, request.auth.token || {});
+  const staffSnapshot = await db.doc(`staff/${uid}`).get();
+  const staff = staffSnapshot.exists ? staffSnapshot.data() : {};
+  const manager = role === 'manager';
+  return {
+    uid,
+    role,
+    name: actorName(request, { uid }),
+    canSell: manager || request.auth.token.canSell === true || staff.canSell === true,
+    canApproveOrders: manager || request.auth.token.canApproveOrders === true || staff.canApproveOrders === true,
+    canSplitOrders: manager || request.auth.token.canSplitOrders === true || staff.canSplitOrders === true,
+  };
+}
+
+async function requireApprovalAccess(request) {
+  const actor = await staffPermissions(request);
+  if (!actor.canApproveOrders) {
+    throw new HttpsError('permission-denied', 'You do not have permission to approve orders.');
+  }
+  return actor;
+}
+
+function assertRequestedAllocations(requested, items, actor) {
+  if (!Array.isArray(requested)) return null;
+  const allocations = new Map();
+  let usesSplit = false;
+  for (const entry of requested) {
+    const itemIndex = Number(entry?.itemIndex);
+    if (!Number.isInteger(itemIndex) || itemIndex < 0 || itemIndex >= items.length) {
+      throw new HttpsError('invalid-argument', 'An allocation line points to an item that is not on this order.');
+    }
+    const lines = Array.isArray(entry?.lines) ? entry.lines : [];
+    if (!lines.length) throw new HttpsError('invalid-argument', 'Every allocated item needs at least one location.');
+    const seen = new Set();
+    let total = 0;
+    const normalized = [];
+    for (const line of lines) {
+      const locationId = String(line?.locationId || '').trim();
+      const quantity = quantityOf(line?.quantity);
+      if (!locationId || quantity < 1) throw new HttpsError('invalid-argument', 'Allocation quantities must be positive and name a location.');
+      if (seen.has(locationId)) throw new HttpsError('invalid-argument', 'The same location cannot be listed twice for one item.');
+      seen.add(locationId);
+      total += quantity;
+      normalized.push({ locationId, quantity });
+    }
+    if (total !== quantityOf(items[itemIndex].quantity)) {
+      throw new HttpsError('invalid-argument', `${items[itemIndex].name || 'Item'}: allocated quantities must equal the ordered quantity.`);
+    }
+    allocations.set(itemIndex, normalized);
+    if (normalized.length > 1) usesSplit = true;
+  }
+  if (allocations.size !== items.length) {
+    throw new HttpsError('invalid-argument', 'Allocate every item on this order.');
+  }
+  if (usesSplit && !actor.canSplitOrders) {
+    throw new HttpsError('permission-denied', 'You need split permission to approve an order across multiple locations.');
+  }
+  return allocations;
+}
+
 function getUnitPrice(product, item) {
   const price = Number(product.price) || 0;
   if (!item.variantId) throw new HttpsError('failed-precondition', `${item.name}: select a configured variation before confirming this sale.`);
@@ -261,46 +476,53 @@ exports.recordSale = onCall(async (request) => {
   if (adjustmentType !== 'none' && !adjustmentReason) {
     throw new HttpsError('invalid-argument', 'Enter a reason for the discount or surcharge.');
   }
-  const productRefs = [...new Set(items.map((item) => item.productId))].map((id) => db.doc(`products/${id}`));
+  const locationId = String(request.data?.locationId || '').trim();
   const saleRef = db.collection('sales').doc();
 
   await db.runTransaction(async (transaction) => {
-    const snapshots = new Map();
-    for (const ref of productRefs) {
-      const snapshot = await transaction.get(ref);
-      if (!snapshot.exists) throw new HttpsError('not-found', 'A product in this sale no longer exists.');
-      snapshots.set(ref.id, snapshot.data());
-    }
+    const locations = await loadLocations(transaction, db, [locationId]);
+    const location = locations.get(locationId);
+    const snapshots = await loadProductSnapshots(transaction, db, items.map((item) => item.productId));
+    const deltas = items.map((item) => ({
+      productId: item.productId,
+      variantId: item.variantId,
+      locationId,
+      locationName: location?.name || locationId,
+      quantity: item.quantity,
+      direction: -1,
+      name: item.name,
+      variantLabel: item.variantLabel,
+    }));
+    const inventorySnapshots = await loadInventorySnapshots(transaction, db, deltas);
+    const { products, inventories } = applyInventoryDeltas(snapshots, inventorySnapshots, deltas);
 
-    const updated = new Map();
     let subtotal = 0;
     let costTotal = 0;
-    for (const item of items) {
-      const product = updated.get(item.productId) || snapshots.get(item.productId);
-      if (!product) throw new HttpsError('not-found', 'A product in this sale could not be loaded.');
+    const itemsWithAllocations = items.map((item) => {
+      const product = snapshots.get(item.productId);
       const quantity = quantityOf(item.quantity);
       subtotal += getUnitPrice(product, item) * quantity;
       costTotal += unitCostOf(product, item) * quantity;
-      updated.set(item.productId, { ...product, ...changeStock(product, item, -1) });
-    }
-
-    for (const [productId, product] of updated) {
-      transaction.update(db.doc(`products/${productId}`), {
-        ...(product.variants ? { variants: product.variants } : {}),
-        stock: product.stock,
-        isAvailable: product.isAvailable,
-      });
-    }
+      return {
+        ...item,
+        locationId,
+        locationName: location?.name || locationId,
+        allocations: [{ locationId, locationName: location?.name || locationId, quantity }],
+      };
+    });
 
     const boundedAdjustment = adjustmentType === 'discount' ? Math.min(subtotal, adjustmentAmount) : adjustmentType === 'surcharge' ? adjustmentAmount : 0;
     const discountTotal = adjustmentType === 'discount' ? boundedAdjustment : 0;
     const surchargeTotal = adjustmentType === 'surcharge' ? boundedAdjustment : 0;
     const total = Math.max(0, subtotal - discountTotal + surchargeTotal);
     const now = FieldValue.serverTimestamp();
+    writeInventoryUpdates(transaction, db, products, inventories, { uid: actor.uid, name: actorName(request, actor) }, now);
     transaction.create(saleRef, {
       userId: null,
       customerName,
-      items: recordItemCosts(items, snapshots),
+      items: recordItemCosts(itemsWithAllocations, snapshots),
+      locationId,
+      locationName: location?.name || locationId,
       subtotal: Number(subtotal.toFixed(2)),
       discountTotal: Number(discountTotal.toFixed(2)),
       surchargeTotal: Number(surchargeTotal.toFixed(2)),
@@ -332,6 +554,8 @@ exports.setStaffRole = onCall(async (request) => {
   }
   if (email === OWNER_EMAIL) throw new HttpsError('failed-precondition', 'The owner role cannot be changed.');
   const canSell = request.data?.canSell === true && role !== 'customer';
+  const canApproveOrders = request.data?.canApproveOrders === true && role !== 'customer';
+  const canSplitOrders = request.data?.canSplitOrders === true && role !== 'customer';
 
   let targetUser;
   try {
@@ -344,22 +568,36 @@ exports.setStaffRole = onCall(async (request) => {
   delete claims.manager;
   delete claims.attendant;
   delete claims.canSell;
+  delete claims.canApproveOrders;
+  delete claims.canSplitOrders;
   if (role === 'manager') claims.manager = true;
   if (role === 'attendant') claims.attendant = true;
   if (canSell) claims.canSell = true;
+  if (canApproveOrders) claims.canApproveOrders = true;
+  if (canSplitOrders) claims.canSplitOrders = true;
   await getAuth().setCustomUserClaims(targetUser.uid, claims);
-  await db.doc(`staff/${targetUser.uid}`).set({ uid: targetUser.uid, email, displayName: targetUser.displayName || '', role, canSell, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  return { uid: targetUser.uid, email, role, canSell };
+  await db.doc(`staff/${targetUser.uid}`).set({
+    uid: targetUser.uid,
+    email,
+    displayName: targetUser.displayName || '',
+    role,
+    canSell,
+    canApproveOrders,
+    canSplitOrders,
+    updatedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
+  return { uid: targetUser.uid, email, role, canSell, canApproveOrders, canSplitOrders };
 });
 
 exports.completeOrder = onCall(async (request) => {
-  const actor = await requireRole(request, ['manager', 'attendant']);
+  const actor = await requireApprovalAccess(request);
   const db = databaseFor(request);
   const orderId = String(request.data?.orderId || '');
   if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
 
   const orderRef = db.doc(`orders/${orderId}`);
   const saleRef = db.collection('sales').doc();
+  let allocationPreview = null;
   await db.runTransaction(async (transaction) => {
     const orderSnapshot = await transaction.get(orderRef);
     if (!orderSnapshot.exists) throw new HttpsError('not-found', 'Order not found.');
@@ -373,39 +611,113 @@ exports.completeOrder = onCall(async (request) => {
     if (Number(order.refundDue || 0) > 0) {
       throw new HttpsError('failed-precondition', 'Send the customer the recorded refund amount before approving this adjusted order.');
     }
-    const items = order.items || [];
+    const items = Array.isArray(order.items) ? order.items : [];
     if (!items.length) throw new HttpsError('failed-precondition', 'This order has no items.');
-    const productRefs = [...new Set(items.map((item) => item.productId))].map((id) => db.doc(`products/${id}`));
-    const snapshots = new Map();
-    for (const ref of productRefs) {
-      const snapshot = await transaction.get(ref);
-      if (!snapshot.exists) throw new HttpsError('not-found', 'A product in this order no longer exists.');
-      snapshots.set(ref.id, snapshot.data());
+    const requestedAllocations = assertRequestedAllocations(request.data?.allocations, items, actor);
+    const requestedLocationIds = requestedAllocations
+      ? [...new Set([...requestedAllocations.values()].flat().map((line) => line.locationId))]
+      : [];
+    const explicitLocations = requestedAllocations
+      ? await loadLocations(transaction, db, requestedLocationIds)
+      : new Map();
+    let activeLocations = [];
+    if (!requestedAllocations) {
+      const activeSnapshot = await transaction.get(db.collection('locations').where('status', '==', 'active'));
+      activeLocations = activeSnapshot.docs
+        .map((snapshot) => ({ ...snapshot.data(), id: snapshot.id }))
+        .sort((a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault))
+          || Number(a.sortOrder || 0) - Number(b.sortOrder || 0)
+          || String(a.name || '').localeCompare(String(b.name || '')));
+      if (!activeLocations.length) {
+        throw new HttpsError('failed-precondition', 'Create an active store location before approving orders.');
+      }
     }
-    const updated = new Map();
+
+    const snapshots = await loadProductSnapshots(transaction, db, items.map((item) => item.productId));
+    const inventoryPairs = [];
+    if (requestedAllocations) {
+      for (const [itemIndex, lines] of requestedAllocations) {
+        for (const line of lines) {
+          inventoryPairs.push({ locationId: line.locationId, productId: items[itemIndex].productId });
+        }
+      }
+    } else {
+      for (const location of activeLocations) {
+        for (const item of items) inventoryPairs.push({ locationId: location.id, productId: item.productId });
+      }
+    }
+    const inventorySnapshots = await loadInventorySnapshots(transaction, db, inventoryPairs);
+
+    const allocations = new Map();
+    const deltas = [];
+    for (const [itemIndex, item] of items.entries()) {
+      const quantity = quantityOf(item.quantity);
+      let itemAllocations;
+      if (requestedAllocations) {
+        itemAllocations = requestedAllocations.get(itemIndex).map((line) => ({
+          ...line,
+          locationName: explicitLocations.get(line.locationId)?.name || line.locationId,
+        }));
+      } else {
+        const product = snapshots.get(item.productId);
+        const hasVariants = Array.isArray(product?.variants) && product.variants.length > 0;
+        const selected = activeLocations.find((location) => {
+          const inventory = inventorySnapshots.get(inventoryKey(location.id, item.productId));
+          const available = hasVariants
+            ? quantityOf(inventory?.variants?.[item.variantId])
+            : quantityOf(inventory?.legacyStock);
+          return available >= quantity;
+        });
+        if (!selected) {
+          throw new HttpsError('failed-precondition', `${item.name || 'Item'}: no single location has enough stock. Split this order by location to approve it.`);
+        }
+        itemAllocations = [{ locationId: selected.id, locationName: selected.name || selected.id, quantity }];
+      }
+      allocations.set(itemIndex, itemAllocations);
+      for (const line of itemAllocations) {
+        deltas.push({
+          productId: item.productId,
+          variantId: item.variantId,
+          locationId: line.locationId,
+          locationName: line.locationName,
+          quantity: line.quantity,
+          direction: -1,
+          name: item.name,
+          variantLabel: item.variantLabel,
+        });
+      }
+    }
+
     let total = 0;
     let costTotal = 0;
-    for (const item of items) {
-      const product = updated.get(item.productId) || snapshots.get(item.productId);
+    const itemsWithAllocations = items.map((item, index) => {
+      const product = snapshots.get(item.productId);
       total += getUnitPrice(product, item) * quantityOf(item.quantity);
       costTotal += unitCostOf(product, item) * quantityOf(item.quantity);
-      updated.set(item.productId, { ...product, ...changeStock(product, item, -1) });
+      const itemAllocation = allocations.get(index);
+      return {
+        ...item,
+        locationId: itemAllocation[0].locationId,
+        locationName: itemAllocation[0].locationName,
+        allocations: itemAllocation,
+      };
+    });
+    if (Math.abs(total - Number(order.total)) > 0.01) {
+      throw new HttpsError('failed-precondition', 'The order total no longer matches the current price.');
     }
-    if (Math.abs(total - Number(order.total)) > 0.01) throw new HttpsError('failed-precondition', 'The order total no longer matches the current price.');
 
-    for (const [productId, product] of updated) {
-      transaction.update(db.doc(`products/${productId}`), {
-        ...(product.variants ? { variants: product.variants } : {}),
-        stock: product.stock,
-        isAvailable: product.isAvailable,
-      });
-    }
+    const { products, inventories } = applyInventoryDeltas(snapshots, inventorySnapshots, deltas);
+    const primaryAllocation = allocations.get(0)[0];
     const now = FieldValue.serverTimestamp();
+    writeInventoryUpdates(transaction, db, products, inventories, { uid: actor.uid, name: actorName(request, actor) }, now);
     transaction.create(saleRef, {
       orderId,
       userId: order.userId || null,
       customerName: order.customerName || order.email || '',
-      items: recordItemCosts(items, snapshots),
+      items: recordItemCosts(itemsWithAllocations, snapshots),
+      locationId: primaryAllocation.locationId,
+      locationName: primaryAllocation.locationName,
+      allocations: [...allocations.values()],
       total,
       ...costSummary(total, costTotal),
       paymentMethod: order.paymentMethod || 'bank_transfer',
@@ -424,6 +736,9 @@ exports.completeOrder = onCall(async (request) => {
       fulfillmentStatus: 'packing',
       paymentStatus: Number(order.refundPaid || 0) > 0 ? 'partially_refunded' : 'confirmed',
       saleId: saleRef.id,
+      locationId: primaryAllocation.locationId,
+      locationName: primaryAllocation.locationName,
+      allocations: [...allocations.values()],
       completedAt: now,
       completedBy: actor.uid,
       completedByName: actorName(request, actor),
@@ -431,8 +746,9 @@ exports.completeOrder = onCall(async (request) => {
       updatedByName: actorName(request, actor),
       updatedAt: now,
     });
+    allocationPreview = [...allocations.values()];
   });
-  return { saleId: saleRef.id };
+  return { saleId: saleRef.id, allocations: allocationPreview };
 });
 
 // Managers can adjust quantities or remove lines from an unpaid or pending
@@ -600,7 +916,7 @@ exports.cancelPendingOrder = onCall(async (request) => {
 });
 
 exports.confirmOrderPayment = onCall(async (request) => {
-  await requireRole(request, ['manager']);
+  await requireApprovalAccess(request);
   const db = databaseFor(request);
   const orderId = String(request.data?.orderId || '');
   if (!orderId) throw new HttpsError('invalid-argument', 'An order reference is required.');
@@ -653,45 +969,91 @@ exports.returnSaleItems = onCall(async (request) => {
       return { originalIndex, quantity, item: original };
     });
 
-    const productRefs = [...new Set(returnLines.map(({ item }) => item.productId))].map((id) => db.doc(`products/${id}`));
-    const productSnapshots = new Map();
-    for (const ref of productRefs) {
-      const snapshot = await transaction.get(ref);
-      if (!snapshot.exists) throw new HttpsError('not-found', 'A product in this return no longer exists.');
-      productSnapshots.set(ref.id, snapshot.data());
+    const previouslyReturnedByLocation = new Map();
+    for (const line of alreadyReturned) {
+      const locations = Array.isArray(line.allocations) && line.allocations.length
+        ? line.allocations
+        : [{ locationId: line.locationId || sale.locationId || DEFAULT_LOCATION_ID, quantity: line.quantity }];
+      for (const allocation of locations) {
+        const key = `${Number(line.originalIndex)}::${allocation.locationId}`;
+        previouslyReturnedByLocation.set(key, (previouslyReturnedByLocation.get(key) || 0) + quantityOf(allocation.quantity));
+      }
     }
+    const returnAllocations = new Map();
+    const locationIds = [];
+    for (const line of returnLines) {
+      const originalAllocations = Array.isArray(line.item.allocations) && line.item.allocations.length
+        ? line.item.allocations.map((allocation) => ({
+          locationId: allocation.locationId,
+          locationName: allocation.locationName || allocation.locationId,
+          quantity: quantityOf(allocation.quantity),
+        }))
+        : [{ locationId: line.item.locationId || sale.locationId || DEFAULT_LOCATION_ID, locationName: line.item.locationName || sale.locationName || '', quantity: quantityOf(line.item.quantity) }];
+      let remaining = line.quantity;
+      const allocations = [];
+      for (const allocation of originalAllocations) {
+        if (remaining < 1) break;
+        const key = `${line.originalIndex}::${allocation.locationId}`;
+        const available = Math.max(0, allocation.quantity - (previouslyReturnedByLocation.get(key) || 0));
+        const quantity = Math.min(remaining, available);
+        if (quantity > 0) {
+          allocations.push({ locationId: allocation.locationId, locationName: allocation.locationName, quantity });
+          locationIds.push(allocation.locationId);
+          remaining -= quantity;
+        }
+      }
+      if (remaining > 0) {
+        throw new HttpsError('failed-precondition', `${line.item.name || 'Item'}: the original location stock cannot accept this return.`);
+      }
+      returnAllocations.set(line.originalIndex, allocations);
+    }
+
+    const productSnapshots = await loadProductSnapshots(transaction, db, returnLines.map(({ item }) => item.productId));
+    const locations = await loadLocations(transaction, db, locationIds, false);
     const orderRef = sale.orderId ? db.doc(`orders/${sale.orderId}`) : null;
     const orderSnapshot = orderRef ? await transaction.get(orderRef) : null;
 
-    const updated = new Map();
+    const deltas = [];
     let returnSubtotal = 0;
     let returnCost = 0;
     for (const line of returnLines) {
       const item = line.item;
-      const product = updated.get(item.productId) || productSnapshots.get(item.productId);
-      const returnedLine = { ...item, quantity: line.quantity };
+      const product = productSnapshots.get(item.productId);
       returnSubtotal += Number(item.price || 0) * line.quantity;
       returnCost += (item.unitCost == null ? unitCostOf(product, item) : Number(item.unitCost)) * line.quantity;
-      updated.set(item.productId, { ...product, ...changeStock(product, returnedLine, 1) });
+      for (const allocation of returnAllocations.get(line.originalIndex)) {
+        deltas.push({
+          productId: item.productId,
+          variantId: item.variantId,
+          locationId: allocation.locationId,
+          locationName: locations.get(allocation.locationId)?.name || allocation.locationName || allocation.locationId,
+          quantity: allocation.quantity,
+          direction: 1,
+          name: item.name,
+          variantLabel: item.variantLabel,
+        });
+      }
     }
 
+    const inventorySnapshots = await loadInventorySnapshots(transaction, db, deltas);
+    const { products, inventories } = applyInventoryDeltas(productSnapshots, inventorySnapshots, deltas);
     const originalSubtotal = Number(sale.subtotal ?? ((sale.items || []).reduce((sum, item) => sum + Number(item.price || 0) * quantityOf(item.quantity), 0)));
     const adjustmentFactor = originalSubtotal > 0 ? Number(sale.total || 0) / originalSubtotal : 1;
     const returnTotal = Number((returnSubtotal * adjustmentFactor).toFixed(2));
+    const now = FieldValue.serverTimestamp();
 
-    for (const [productId, product] of updated) {
-      transaction.update(db.doc(`products/${productId}`), {
-        ...(product.variants ? { variants: product.variants } : {}),
-        stock: product.stock,
-        isAvailable: product.isAvailable,
-      });
-    }
+    writeInventoryUpdates(transaction, db, products, inventories, { uid: actor.uid, name: actorName(request, actor) }, now);
 
-    const nextReturnedItems = [...alreadyReturned, ...returnLines.map(({ originalIndex, quantity, item }) => ({ originalIndex, quantity, productId: item.productId, variantId: item.variantId || null }))];
+    const nextReturnedItems = [...alreadyReturned, ...returnLines.map(({ originalIndex, quantity, item }) => ({
+      originalIndex,
+      quantity,
+      productId: item.productId,
+      variantId: item.variantId || null,
+      allocations: returnAllocations.get(originalIndex),
+    }))];
     const fullyReturned = originalItems.every((item, originalIndex) => nextReturnedItems.filter((line) => line.originalIndex === originalIndex).reduce((sum, line) => sum + quantityOf(line.quantity), 0) >= quantityOf(item.quantity));
     const netTotal = Math.max(0, Number(sale.total || 0) - returnTotal);
     const netCost = netTotal <= 0 ? 0 : Math.max(0, Number(sale.costTotal || 0) - returnCost);
-    const now = FieldValue.serverTimestamp();
     transaction.update(saleRef, {
       returnedItems: nextReturnedItems,
       returnedTotal: Number((Number(sale.returnedTotal || 0) + returnTotal).toFixed(2)),
@@ -705,7 +1067,12 @@ exports.returnSaleItems = onCall(async (request) => {
     });
     transaction.create(returnRef, {
       saleId,
-      items: returnLines.map(({ originalIndex, quantity, item }) => ({ originalIndex, ...item, quantity })),
+      items: returnLines.map(({ originalIndex, quantity, item }) => ({
+        originalIndex,
+        ...item,
+        quantity,
+        allocations: returnAllocations.get(originalIndex),
+      })),
       total: Number(returnTotal.toFixed(2)),
       costTotal: Number(returnCost.toFixed(2)),
       reason,
@@ -725,6 +1092,181 @@ exports.returnSaleItems = onCall(async (request) => {
     }
   });
   return { saleId, returnId: returnRef.id };
+});
+
+exports.transferStock = onCall(async (request) => {
+  const actor = await requireSalesAccess(request);
+  const db = databaseFor(request);
+  const productId = String(request.data?.productId || '').trim();
+  const variantId = String(request.data?.variantId || '').trim();
+  const fromLocationId = String(request.data?.fromLocationId || '').trim();
+  const toLocationId = String(request.data?.toLocationId || '').trim();
+  const quantity = quantityOf(request.data?.quantity);
+  const note = String(request.data?.note || '').trim();
+  if (!productId || !variantId || !fromLocationId || !toLocationId || quantity < 1) {
+    throw new HttpsError('invalid-argument', 'Provide a product, variation, both locations, and a positive quantity.');
+  }
+  if (fromLocationId === toLocationId) {
+    throw new HttpsError('invalid-argument', 'Choose two different locations for a stock transfer.');
+  }
+
+  const transferRef = db.collection('stockTransfers').doc();
+  await db.runTransaction(async (transaction) => {
+    const locations = await loadLocations(transaction, db, [fromLocationId, toLocationId]);
+    const productSnapshots = await loadProductSnapshots(transaction, db, [productId]);
+    const product = productSnapshots.get(productId);
+    const variant = (Array.isArray(product.variants) ? product.variants : []).find((entry) => entry.id === variantId);
+    if (!variant) throw new HttpsError('not-found', 'The selected variation no longer exists.');
+    const deltas = [
+      {
+        productId,
+        variantId,
+        locationId: fromLocationId,
+        locationName: locations.get(fromLocationId)?.name || fromLocationId,
+        quantity,
+        direction: -1,
+        name: product.name,
+        variantLabel: variant.label,
+      },
+      {
+        productId,
+        variantId,
+        locationId: toLocationId,
+        locationName: locations.get(toLocationId)?.name || toLocationId,
+        quantity,
+        direction: 1,
+        name: product.name,
+        variantLabel: variant.label,
+      },
+    ];
+    const inventorySnapshots = await loadInventorySnapshots(transaction, db, deltas);
+    const { products, inventories } = applyInventoryDeltas(productSnapshots, inventorySnapshots, deltas);
+    const now = FieldValue.serverTimestamp();
+    writeInventoryUpdates(transaction, db, products, inventories, { uid: actor.uid, name: actorName(request, actor) }, now);
+    transaction.create(transferRef, {
+      productId,
+      productName: product.name || '',
+      variantId,
+      variantLabel: variant.label || '',
+      fromLocationId,
+      fromLocationName: locations.get(fromLocationId)?.name || fromLocationId,
+      toLocationId,
+      toLocationName: locations.get(toLocationId)?.name || toLocationId,
+      quantity,
+      note,
+      createdAt: now,
+      createdBy: actor.uid,
+      createdByName: actorName(request, actor),
+    });
+  });
+  return { transferId: transferRef.id };
+});
+
+exports.migrateToLocations = onCall(async (request) => {
+  await requireRole(request, ['manager']);
+  const db = databaseFor(request);
+  const actor = await staffPermissions(request);
+  const writes = [];
+  writes.push({
+    ref: db.doc(`locations/${DEFAULT_LOCATION_ID}`),
+    data: {
+      id: DEFAULT_LOCATION_ID,
+      name: DEFAULT_LOCATION_NAME,
+      status: 'active',
+      isDefault: true,
+      sortOrder: 0,
+      createdAt: FieldValue.serverTimestamp(),
+      createdBy: actor.uid,
+    },
+    options: { merge: true },
+  });
+
+  const productsSnapshot = await db.collection('products').get();
+  let migratedProducts = 0;
+  for (const productSnapshot of productsSnapshot.docs) {
+    const product = productSnapshot.data();
+    const inventoryRef = db.doc(`locations/${DEFAULT_LOCATION_ID}/inventory/${productSnapshot.id}`);
+    const existing = await inventoryRef.get();
+    if (existing.exists) continue;
+    const variants = {};
+    for (const variant of Array.isArray(product.variants) ? product.variants : []) {
+      if (variant?.id) variants[variant.id] = quantityOf(variant.stock);
+    }
+    writes.push({
+      ref: inventoryRef,
+      data: {
+        locationId: DEFAULT_LOCATION_ID,
+        productId: productSnapshot.id,
+        variants,
+        legacyStock: Object.keys(variants).length ? 0 : quantityOf(product.stock),
+        createdAt: FieldValue.serverTimestamp(),
+        createdBy: actor.uid,
+        updatedAt: FieldValue.serverTimestamp(),
+        updatedBy: actor.uid,
+        updatedByName: actorName(request, actor),
+      },
+    });
+    migratedProducts += 1;
+  }
+
+  const salesSnapshot = await db.collection('sales').get();
+  let backfilledSales = 0;
+  for (const saleSnapshot of salesSnapshot.docs) {
+    const sale = saleSnapshot.data();
+    const items = Array.isArray(sale.items) ? sale.items : [];
+    const needsBackfill = items.some((item) => !Array.isArray(item.allocations) || !item.allocations.length);
+    if (!needsBackfill) continue;
+    const locationId = sale.locationId || DEFAULT_LOCATION_ID;
+    const locationName = sale.locationName || DEFAULT_LOCATION_NAME;
+    writes.push({
+      ref: saleSnapshot.ref,
+      data: {
+        locationId,
+        locationName,
+        items: items.map((item) => (Array.isArray(item.allocations) && item.allocations.length
+          ? item
+          : {
+            ...item,
+            locationId,
+            locationName,
+            allocations: [{ locationId, locationName, quantity: quantityOf(item.quantity) }],
+          })),
+      },
+      options: { merge: true },
+    });
+    backfilledSales += 1;
+  }
+
+  const ordersSnapshot = await db.collection('orders').get();
+  let backfilledOrders = 0;
+  for (const orderSnapshot of ordersSnapshot.docs) {
+    const order = orderSnapshot.data();
+    const items = Array.isArray(order.items) ? order.items : [];
+    const needsBackfill = items.some((item) => !Array.isArray(item.allocations) || !item.allocations.length);
+    if (!needsBackfill) continue;
+    const locationId = order.locationId || DEFAULT_LOCATION_ID;
+    const locationName = order.locationName || DEFAULT_LOCATION_NAME;
+    writes.push({
+      ref: orderSnapshot.ref,
+      data: {
+        locationId,
+        locationName,
+        items: items.map((item) => (Array.isArray(item.allocations) && item.allocations.length
+          ? item
+          : {
+            ...item,
+            locationId,
+            locationName,
+            allocations: [{ locationId, locationName, quantity: quantityOf(item.quantity) }],
+          })),
+      },
+      options: { merge: true },
+    });
+    backfilledOrders += 1;
+  }
+
+  await commitWrites(db, writes);
+  return { locationId: DEFAULT_LOCATION_ID, migratedProducts, backfilledSales, backfilledOrders };
 });
 
 exports.shareProductImage = onRequest(async (request, response) => {

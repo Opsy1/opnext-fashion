@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, GoogleAuthProvider, signInWithPopup, updateProfile } from 'firebase/auth';
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendPasswordResetEmail, GoogleAuthProvider, getRedirectResult, signInWithRedirect, updateProfile } from 'firebase/auth';
 import { getFirestore, doc, initializeFirestore, setDoc } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { getFunctions } from 'firebase/functions';
@@ -92,12 +92,16 @@ export const resetPassword = async (email: string) => {
 
 export const loginWithGoogle = async () => {
   try {
-    const userCredential = await signInWithPopup(auth, googleProvider);
-    return userCredential.user;
+    await signInWithRedirect(auth, googleProvider);
   } catch (error) {
     console.error("Error signing in with Google", error);
     throw error;
   }
+};
+
+export const completeGoogleSignIn = async () => {
+  const result = await getRedirectResult(auth);
+  return result?.user ?? null;
 };
 
 export const updateUserProfile = async (fullName: string) => {

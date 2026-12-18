@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, addDoc, deleteDoc, deleteField, doc, runTransaction, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, getDocs, addDoc, deleteDoc, deleteField, doc, onSnapshot, runTransaction, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { auth, db, storage, storagePathPrefix } from '../lib/firebase';
-import { Product, ProductVariation, ProductVariant } from '../types';
+import { Product, ProductVariation, ProductVariant, StoreLocation } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { Link, Navigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
@@ -17,13 +17,43 @@ import { AdminOperations } from '../components/AdminOperations';
 import { AdminNotifications } from '../components/AdminNotifications';
 import { getVariantLabel, normalizeProduct } from '../lib/products';
 import { categoryDocumentId, normalizeCategoryName } from '../lib/categories';
+import { migrateToLocations, transferStock } from '../lib/sales';
 
-type AdminSection = 'overview' | 'orders' | 'inventory' | 'categories' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
+type AdminSection = 'overview' | 'orders' | 'locations' | 'inventory' | 'categories' | 'purchases' | 'sales' | 'pos' | 'payments' | 'staff' | 'vendors' | 'customers' | 'reports' | 'settings';
 
 const VARIATION_OPTIONS = ['Size', 'Color'];
+const quantityOf = (value: unknown) => Math.max(0, Math.floor(Number(value) || 0));
+const stockMapOf = (value: unknown) => {
+  const result: Record<string, number> = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
+  for (const [variantId, stock] of Object.entries(value as Record<string, unknown>)) result[variantId] = quantityOf(stock);
+  return result;
+};
+const transferTimestamp = (value: unknown) => {
+  const candidate = value as { toDate?: () => Date; seconds?: number } | undefined;
+  if (typeof candidate?.toDate === 'function') return candidate.toDate().getTime();
+  return Number(candidate?.seconds || candidate || 0);
+};
+const formatTransferTimestamp = (value: unknown) => {
+  const timestamp = transferTimestamp(value);
+  return timestamp ? new Date(timestamp).toLocaleString() : '';
+};
+
+type LocationStockRow = { productId: string; productName: string; variantId: string; label: string; stock: number };
+type StockTransferRecord = {
+  id: string;
+  productName?: string;
+  variantLabel?: string;
+  quantity?: number;
+  fromLocationName?: string;
+  toLocationName?: string;
+  note?: string;
+  createdByName?: string;
+  createdAt?: unknown;
+};
 
 export const Admin = () => {
-  const { user, isAdmin, canAccessAdmin, canSell } = useAuth();
+  const { user, isAdmin, canAccessAdmin, canSell, canApproveOrders, canSplitOrders } = useAuth();
   const [activeTab, setActiveTab] = useState<AdminSection>(canAccessAdmin && !isAdmin ? 'orders' : 'overview');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [openGroup, setOpenGroup] = useState<string | null>(isAdmin ? 'Workspace' : canSell ? 'Store operations' : 'Fulfillment');
@@ -41,6 +71,14 @@ export const Admin = () => {
   const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
   const [isOutOfStockDialogOpen, setIsOutOfStockDialogOpen] = useState(false);
   const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([]);
+  const [locations, setLocations] = useState<StoreLocation[]>([]);
+  const [locationDraft, setLocationDraft] = useState({ name: '', code: '', status: 'active' as 'active' | 'inactive' });
+  const [editingLocationId, setEditingLocationId] = useState<string | null>(null);
+  const [transferDraft, setTransferDraft] = useState({ productId: '', variantId: '', fromLocationId: '', toLocationId: '', quantity: '1', note: '' });
+  const [transferBusy, setTransferBusy] = useState(false);
+  const [locationStockLocationId, setLocationStockLocationId] = useState('');
+  const [locationStock, setLocationStock] = useState<LocationStockRow[]>([]);
+  const [transfers, setTransfers] = useState<StockTransferRecord[]>([]);
   const [categoryDraft, setCategoryDraft] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
@@ -66,6 +104,10 @@ export const Admin = () => {
       .filter((entry) => entry.imageUrl)
       .map((entry) => [entry.imageUrl, entry])).values()]
     : [];
+  const activeLocations = locations.filter((location) => location.status !== 'inactive');
+  const defaultLocationId = activeLocations.find((location) => location.isDefault)?.id || activeLocations[0]?.id || '';
+  const stockViewLocationId = locationStockLocationId || defaultLocationId;
+  const locationNameById = (locationId: string) => locations.find((location) => location.id === locationId)?.name || 'the selected location';
   const currentShareImages = currentShareImageSelections.map((entry) => entry.imageUrl);
   const currentShareText = currentShareProduct
     ? `${currentShareProduct.name}\nPrice: ₦${Number(currentShareProduct.price).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currentShareVariants.length ? `\nAvailable: ${currentShareVariants.map((variant) => getVariantLabel(variant, currentShareProduct.variationAttributes)).join(', ')}` : ''}`
@@ -212,6 +254,7 @@ export const Admin = () => {
     category: '',
     status: 'active' as 'active' | 'inactive',
     isAvailable: true,
+    stockLocationId: '',
     variationAttributes: [] as string[],
     variations: [] as ProductVariation[],
     variants: [] as ProductVariant[]
@@ -220,6 +263,76 @@ export const Admin = () => {
   useEffect(() => {
     fetchProducts();
   }, []);
+
+  useEffect(() => {
+    const unsubscribe = onSnapshot(collection(db, 'locations'), (snapshot) => {
+      const next = snapshot.docs
+        .map((entry) => ({ ...(entry.data() as Partial<StoreLocation>), id: entry.id }) as StoreLocation)
+        .sort((left, right) => Number(Boolean(right.isDefault)) - Number(Boolean(left.isDefault))
+          || Number(left.sortOrder || 0) - Number(right.sortOrder || 0)
+          || left.name.localeCompare(right.name));
+      setLocations(next);
+      const defaultId = next.find((location) => location.isDefault)?.id || next.find((location) => location.status !== 'inactive')?.id || '';
+      setFormData((current) => ({ ...current, stockLocationId: current.stockLocationId || defaultId }));
+      setTransferDraft((current) => ({
+        ...current,
+        fromLocationId: current.fromLocationId || defaultId,
+        toLocationId: current.toLocationId || next.find((location) => location.id !== defaultId)?.id || '',
+      }));
+    }, (error) => {
+      console.warn('Could not load store locations:', error);
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!stockViewLocationId) {
+      setLocationStock([]);
+      return;
+    }
+    const unsubscribe = onSnapshot(collection(db, 'locations', stockViewLocationId, 'inventory'), (snapshot) => {
+      const rows: LocationStockRow[] = [];
+      for (const entry of snapshot.docs) {
+        const data = entry.data();
+        const product = products.find((candidate) => candidate.id === entry.id);
+        const productName = product?.name || String(data.productId || entry.id);
+        const variantStocks = stockMapOf(data.variants);
+        const entries = Object.entries(variantStocks);
+        if (entries.length === 0) {
+          rows.push({ productId: entry.id, productName, variantId: '', label: 'Standard', stock: quantityOf(data.legacyStock) });
+          continue;
+        }
+        for (const [variantId, stock] of entries) {
+          const variant = product?.variants?.find((candidate) => candidate.id === variantId);
+          rows.push({
+            productId: entry.id,
+            productName,
+            variantId,
+            label: variant ? (variant.label || getVariantLabel(variant, product?.variationAttributes || [])) : variantId,
+            stock,
+          });
+        }
+      }
+      setLocationStock(rows.sort((left, right) => left.productName.localeCompare(right.productName) || left.label.localeCompare(right.label)));
+    }, (error) => {
+      console.warn('Could not load location stock:', error);
+    });
+    return unsubscribe;
+  }, [stockViewLocationId, products]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setTransfers([]);
+      return;
+    }
+    const unsubscribe = onSnapshot(collection(db, 'stockTransfers'), (snapshot) => {
+      const next = snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })) as StockTransferRecord[];
+      setTransfers(next.sort((left, right) => transferTimestamp(right.createdAt) - transferTimestamp(left.createdAt)).slice(0, 10));
+    }, (error) => {
+      console.warn('Could not load stock transfers:', error);
+    });
+    return unsubscribe;
+  }, [isAdmin]);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -387,6 +500,11 @@ export const Admin = () => {
       }
       signatures.add(signature);
     }
+    const hasInitialStock = formData.variants.some((variant) => Number(variant.stock) > 0);
+    if (!editingProduct && hasInitialStock && !formData.stockLocationId) {
+      toast.error('Choose a stock location before saving a product with stock.');
+      return;
+    }
 
     let finalImages = [...formData.images];
 
@@ -459,7 +577,7 @@ export const Admin = () => {
         category: selectedCategory.name,
         categoryId: selectedCategory.id,
         status: formData.status,
-        stock: editingProduct?.stock || 0,
+        stock: editingProduct ? (editingProduct.stock || 0) : variantsWithImages.reduce((sum, variant) => sum + quantityOf(variant.stock), 0),
         isAvailable: editingProduct?.isAvailable ?? true,
         createdAt: editingProduct ? (editingProduct.createdAt || Date.now()) : Date.now(),
         variationAttributes: normalizedAttributes,
@@ -506,13 +624,41 @@ export const Admin = () => {
               throw new Error(`Allocate the existing ${legacyAggregateStock} units across variation lines before saving. The allocated total must match exactly.`);
             }
           }
-          const variants = productData.variants.map((variant) => ({
-            ...variant,
-            stock: currentVariants.find((current) => current.id === variant.id)?.stock ?? variant.stock,
-          }));
-          const stock = variants.length
-            ? variants.reduce((sum, variant) => sum + Math.max(0, Number(variant.stock) || 0), 0)
-            : 0;
+          const inventoryRef = formData.stockLocationId
+            ? doc(db, 'locations', formData.stockLocationId, 'inventory', editingProduct.id)
+            : null;
+          const inventorySnapshot = inventoryRef ? await transaction.get(inventoryRef) : null;
+          const inventoryData = inventorySnapshot?.exists() ? inventorySnapshot.data() : null;
+          const locationVariants = stockMapOf(inventoryData?.variants);
+          let hasStockChange = false;
+          const variants = productData.variants.map((variant) => {
+            const currentStock = currentVariants.find((current) => current.id === variant.id)?.stock;
+            const nextStock = quantityOf(variant.stock);
+            const delta = nextStock - quantityOf(currentStock ?? nextStock);
+            if (delta !== 0) {
+              hasStockChange = true;
+              const nextLocationStock = quantityOf(locationVariants[variant.id]) + delta;
+              if (nextLocationStock < 0) {
+                throw new Error(`${productData.name}: the stock adjustment would reduce ${locationNameById(formData.stockLocationId)} below zero. Use a stock transfer instead.`);
+              }
+              locationVariants[variant.id] = nextLocationStock;
+            }
+            return { ...variant, stock: nextStock };
+          });
+          if (hasStockChange && !formData.stockLocationId) {
+            throw new Error('Choose a stock location before changing stock quantities.');
+          }
+          if (inventoryRef && hasStockChange) {
+            transaction.set(inventoryRef, {
+              ...(inventoryData || {}),
+              locationId: formData.stockLocationId,
+              productId: editingProduct.id,
+              variants: locationVariants,
+              legacyStock: quantityOf(inventoryData?.legacyStock),
+              updatedAt: new Date(),
+            }, { merge: true });
+          }
+          const stock = variants.reduce((sum, variant) => sum + quantityOf(variant.stock), 0);
           transaction.update(productRef, {
             ...productData,
             costPrice: parsedCostPrice === null ? deleteField() : parsedCostPrice,
@@ -544,7 +690,20 @@ export const Admin = () => {
 
         toast.success("Product updated successfully");
       } else {
-        await addDoc(collection(db, 'products'), productData);
+        const productRef = await addDoc(collection(db, 'products'), productData);
+        const stockByVariant = productData.variants
+          .map((variant: ProductVariant) => ({ variantId: variant.id, stock: quantityOf(variant.stock) }))
+          .filter((entry: { stock: number }) => entry.stock > 0);
+        if (formData.stockLocationId && stockByVariant.length) {
+          await setDoc(doc(db, 'locations', formData.stockLocationId, 'inventory', productRef.id), {
+            locationId: formData.stockLocationId,
+            productId: productRef.id,
+            variants: Object.fromEntries(stockByVariant.map((entry: { variantId: string; stock: number }) => [entry.variantId, entry.stock])),
+            legacyStock: 0,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }, { merge: true });
+        }
         toast.success("Product added successfully");
       }
       setIsDialogOpen(false);
@@ -622,6 +781,7 @@ export const Admin = () => {
       category: product.category,
       status: product.status || 'active',
       isAvailable: product.isAvailable ?? product.stock > 0,
+      stockLocationId: defaultLocationId,
       variationAttributes: product.variationAttributes || [],
       variations: product.variations || [],
       variants: product.variants || []
@@ -644,6 +804,7 @@ export const Admin = () => {
       category: '',
       status: 'active',
       isAvailable: true,
+      stockLocationId: defaultLocationId,
       variationAttributes: [],
       variations: [],
       variants: []
@@ -651,6 +812,81 @@ export const Admin = () => {
     setImageFiles([]);
     setImagesToDelete([]);
     setVariantImageFiles({});
+  };
+
+  const saveLocation = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const name = locationDraft.name.trim();
+    if (!name) {
+      toast.error('Enter a location name.');
+      return;
+    }
+    try {
+      const data = {
+        name,
+        code: locationDraft.code.trim(),
+        status: locationDraft.status,
+        sortOrder: editingLocationId ? undefined : locations.length,
+        updatedAt: new Date(),
+        updatedBy: user?.uid || null,
+      };
+      if (editingLocationId) await updateDoc(doc(db, 'locations', editingLocationId), data);
+      else await setDoc(doc(db, 'locations', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || crypto.randomUUID()), { ...data, createdAt: new Date(), createdBy: user?.uid || null, isDefault: locations.length === 0 }, { merge: true });
+      setLocationDraft({ name: '', code: '', status: 'active' });
+      setEditingLocationId(null);
+      toast.success(editingLocationId ? 'Location updated.' : 'Location added.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save this location.');
+    }
+  };
+
+  const chooseDefaultLocation = async (location: StoreLocation) => {
+    try {
+      const batch = writeBatch(db);
+      for (const entry of locations) batch.update(doc(db, 'locations', entry.id), { isDefault: entry.id === location.id });
+      await batch.commit();
+      toast.success(`${location.name} is now the default location.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not update the default location.');
+    }
+  };
+
+  const submitStockTransfer = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const quantity = quantityOf(transferDraft.quantity);
+    if (!transferDraft.productId || !transferDraft.variantId || !transferDraft.fromLocationId || !transferDraft.toLocationId || quantity < 1) {
+      toast.error('Choose a product, variation, both locations, and a positive quantity.');
+      return;
+    }
+    if (transferDraft.fromLocationId === transferDraft.toLocationId) {
+      toast.error('Choose two different locations.');
+      return;
+    }
+    setTransferBusy(true);
+    try {
+      await transferStock(transferDraft.productId, transferDraft.variantId, quantity, transferDraft.fromLocationId, transferDraft.toLocationId, transferDraft.note);
+      setTransferDraft((current) => ({ ...current, quantity: '1', note: '' }));
+      await fetchProducts();
+      toast.success('Stock transfer recorded.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not transfer stock.');
+    } finally {
+      setTransferBusy(false);
+    }
+  };
+
+  const runLocationMigration = async () => {
+    if (!window.confirm('Move existing stock into Main Store and backfill older sales and orders? This only adds missing records and can be run again safely.')) return;
+    setTransferBusy(true);
+    try {
+      const result = await migrateToLocations();
+      await fetchProducts();
+      toast.success(`Main Store ready. ${result.migratedProducts} products, ${result.backfilledSales} sales, and ${result.backfilledOrders} orders updated.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not migrate stock to locations.');
+    } finally {
+      setTransferBusy(false);
+    }
   };
 
   if (!user || !canAccessAdmin) {
@@ -669,6 +905,7 @@ export const Admin = () => {
     },
     {
       label: 'Stock control', items: [
+        { id: 'locations' as AdminSection, label: 'Locations & Transfers', icon: Store },
         { id: 'inventory' as AdminSection, label: 'Items & Inventory', icon: Box },
         { id: 'categories' as AdminSection, label: 'Product Categories', icon: Tag },
         { id: 'purchases' as AdminSection, label: 'Purchases', icon: Truck },
@@ -758,7 +995,7 @@ export const Admin = () => {
             </div>
           </section>}
 
-          <AdminOperations products={products} operatorId={user.uid} operatorName={user.displayName || user.email || 'Staff'} isManager={isAdmin} canSell={isAdmin || canSell} activeTab={activeTab} onInventoryChanged={fetchProducts} onPurchaseCostsChange={setPurchaseCosts} />
+          <AdminOperations products={products} locations={locations} operatorId={user.uid} operatorName={user.displayName || user.email || 'Staff'} isManager={isAdmin} canSell={isAdmin || canSell} canApproveOrders={isAdmin || canApproveOrders} canSplitOrders={isAdmin || canSplitOrders} activeTab={activeTab} onInventoryChanged={fetchProducts} onPurchaseCostsChange={setPurchaseCosts} />
 
           {/* Inventory and catalog summary follows the sales panel on the dashboard. */}
           {isAdmin && activeTab === 'overview' && <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -818,6 +1055,64 @@ export const Admin = () => {
           </div>}
 
           {/* Product Categories Section */}
+          {isAdmin && activeTab === 'locations' && <div className="space-y-6">
+            <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
+              <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                <div><h2 className="text-lg font-bold text-gray-900">Store locations</h2><p className="mt-1 text-sm text-gray-500">Each location keeps its own stock quantities. Prices and costs stay the same across the business.</p></div>
+                <Button type="button" variant="outline" disabled={transferBusy} onClick={() => void runLocationMigration()}><RefreshCw className="mr-2 h-4 w-4" />Move existing stock to Main Store</Button>
+              </div>
+              <form onSubmit={saveLocation} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px_160px_auto] sm:items-end">
+                <div className="space-y-1"><Label htmlFor="locationName">Location name</Label><Input id="locationName" value={locationDraft.name} onChange={(event) => setLocationDraft((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Main Store" required /></div>
+                <div className="space-y-1"><Label htmlFor="locationCode">Code</Label><Input id="locationCode" value={locationDraft.code} onChange={(event) => setLocationDraft((current) => ({ ...current, code: event.target.value }))} placeholder="Optional" /></div>
+                <div className="space-y-1"><Label htmlFor="locationStatus">Status</Label><select id="locationStatus" value={locationDraft.status} onChange={(event) => setLocationDraft((current) => ({ ...current, status: event.target.value as 'active' | 'inactive' }))} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
+                <div className="flex gap-2"><Button type="submit" className="bg-black text-white hover:bg-gray-800">{editingLocationId ? 'Save' : 'Add location'}</Button>{editingLocationId && <Button type="button" variant="outline" onClick={() => { setEditingLocationId(null); setLocationDraft({ name: '', code: '', status: 'active' }); }}>Cancel</Button>}</div>
+              </form>
+              <div className="mt-5 divide-y divide-gray-100 border-t border-gray-100">
+                {locations.length === 0 ? <p className="py-6 text-sm text-gray-500">No locations yet. Add one, then run the stock migration.</p> : locations.map((location) => (
+                  <div key={location.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <div className="min-w-0"><p className="font-semibold text-gray-900">{location.name}{location.isDefault && <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-800">Default</span>}{location.status === 'inactive' && <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">Inactive</span>}</p><p className="mt-1 text-xs text-gray-500">{location.code || location.id}</p></div>
+                    <div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={location.isDefault} onClick={() => void chooseDefaultLocation(location)}>Make default</Button><Button type="button" size="sm" variant="outline" onClick={() => { setEditingLocationId(location.id); setLocationDraft({ name: location.name, code: location.code || '', status: location.status }); }}><Pencil className="mr-2 h-4 w-4" />Edit</Button></div>
+                  </div>
+                ))}
+              </div>
+            </section>
+            <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
+              <div className="mb-5"><h2 className="text-lg font-bold text-gray-900">Stock transfer</h2><p className="mt-1 text-sm text-gray-500">Move units from one location to another. Aggregate stock stays unchanged.</p></div>
+              <form onSubmit={submitStockTransfer} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="space-y-1"><Label htmlFor="transferProduct">Product</Label><select id="transferProduct" value={transferDraft.productId} onChange={(event) => setTransferDraft((current) => ({ ...current, productId: event.target.value, variantId: '' }))} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm" required><option value="">Select product</option>{products.filter((product) => product.status !== 'inactive').map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}</select></div>
+                <div className="space-y-1"><Label htmlFor="transferVariant">Variation</Label><select id="transferVariant" value={transferDraft.variantId} onChange={(event) => setTransferDraft((current) => ({ ...current, variantId: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm" required><option value="">Select variation</option>{(products.find((product) => product.id === transferDraft.productId)?.variants || []).map((variant) => <option key={variant.id} value={variant.id}>{variant.label || getVariantLabel(variant, products.find((product) => product.id === transferDraft.productId)?.variationAttributes)}</option>)}</select></div>
+                <div className="space-y-1"><Label htmlFor="transferQuantity">Quantity</Label><Input id="transferQuantity" type="number" min="1" step="1" value={transferDraft.quantity} onChange={(event) => setTransferDraft((current) => ({ ...current, quantity: event.target.value }))} required /></div>
+                <div className="space-y-1"><Label htmlFor="transferFrom">From</Label><select id="transferFrom" value={transferDraft.fromLocationId} onChange={(event) => setTransferDraft((current) => ({ ...current, fromLocationId: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm" required><option value="">Select location</option>{activeLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></div>
+                <div className="space-y-1"><Label htmlFor="transferTo">To</Label><select id="transferTo" value={transferDraft.toLocationId} onChange={(event) => setTransferDraft((current) => ({ ...current, toLocationId: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm" required><option value="">Select location</option>{activeLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></div>
+                <div className="space-y-1"><Label htmlFor="transferNote">Note</Label><Input id="transferNote" value={transferDraft.note} onChange={(event) => setTransferDraft((current) => ({ ...current, note: event.target.value }))} placeholder="Optional reason" /></div>
+                <div className="sm:col-span-2 lg:col-span-3"><Button type="submit" disabled={transferBusy || activeLocations.length < 2} className="bg-black text-white hover:bg-gray-800">{transferBusy ? 'Transferring...' : 'Transfer stock'}</Button></div>
+              </form>
+            </section>
+            <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
+              <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+                <div><h2 className="text-lg font-bold text-gray-900">Location stock</h2><p className="mt-1 text-sm text-gray-500">Per-location quantities are admin-only. Storefront availability continues to use combined stock.</p></div>
+                <div className="space-y-1"><Label htmlFor="stockViewLocation">View location</Label><select id="stockViewLocation" value={stockViewLocationId} onChange={(event) => setLocationStockLocationId(event.target.value)} className="h-10 min-w-[180px] rounded-md border border-input bg-white px-3 text-sm"><option value="">Select location</option>{locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}</select></div>
+              </div>
+              {locationStock.length === 0 ? <p className="py-6 text-sm text-gray-500">No stock recorded for this location. Run the migration or add stock through purchases/product edits.</p> : (
+                <div className="overflow-x-auto"><Table>
+                  <TableHeader><TableRow><TableHead>Product</TableHead><TableHead>Variation</TableHead><TableHead className="text-right">Units</TableHead></TableRow></TableHeader>
+                  <TableBody>{locationStock.map((row) => <TableRow key={`${row.productId}:${row.variantId || 'standard'}`}><TableCell className="font-medium text-gray-900">{row.productName}</TableCell><TableCell>{row.label}</TableCell><TableCell className="text-right">{row.stock}</TableCell></TableRow>)}</TableBody>
+                </Table></div>
+              )}
+            </section>
+            <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
+              <div className="mb-5"><h2 className="text-lg font-bold text-gray-900">Recent stock transfers</h2><p className="mt-1 text-sm text-gray-500">Last 10 location-to-location movements.</p></div>
+              {transfers.length === 0 ? <p className="py-4 text-sm text-gray-500">No transfers recorded yet.</p> : (
+                <div className="divide-y divide-gray-100">{transfers.map((transfer) => (
+                  <div key={transfer.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                    <div><p className="font-medium text-gray-900">{transfer.productName || 'Product'} · {transfer.variantLabel || 'Variation'}</p><p className="mt-1 text-xs text-gray-500">{transfer.fromLocationName || 'Unknown'} → {transfer.toLocationName || 'Unknown'}{transfer.note ? ` · ${transfer.note}` : ''}</p></div>
+                    <div className="text-right"><p className="font-semibold text-gray-900">{transfer.quantity ?? 0} units</p><p className="mt-1 text-xs text-gray-500">{transfer.createdByName || ''} {formatTransferTimestamp(transfer.createdAt)}</p></div>
+                  </div>
+                ))}</div>
+              )}
+            </section>
+          </div>}
+
           {isAdmin && activeTab === 'categories' && <section className="rounded-3xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
             <div className="mb-4"><h2 className="text-xl font-bold text-gray-900">Product Categories</h2><p className="mt-1 text-sm text-gray-500">Create, rename, and remove the categories products are filed under. Renaming a category updates every product assigned to it, and a category can only be deleted while no products use it.</p></div>
             <form onSubmit={saveCategory} className="flex flex-col gap-3 sm:flex-row">
@@ -885,6 +1180,14 @@ export const Admin = () => {
                             <Input id="costPrice" name="costPrice" type="number" step="0.01" min="0" value={formData.costPrice} onChange={handleInputChange} className="h-11 rounded-xl bg-white" placeholder="0.00" />
                             <p className="text-xs text-gray-500">Last purchase cost. A new purchase will pre-fill with this amount.</p>
                           </div>
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="stockLocation" className="text-sm font-semibold text-gray-700">Stock changes apply to</Label>
+                          <select id="stockLocation" value={formData.stockLocationId} onChange={(event) => setFormData((current) => ({ ...current, stockLocationId: event.target.value }))} className="h-11 w-full rounded-xl border border-input bg-white px-3 text-sm">
+                            <option value="">Select location</option>
+                            {activeLocations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+                          </select>
+                          <p className="text-xs text-gray-500">Initial or edited variation quantities are applied to this location.</p>
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                           <div className="space-y-2">

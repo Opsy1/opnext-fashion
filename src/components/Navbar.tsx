@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ShoppingCart, Package, LogIn, LogOut, Settings, Search, Menu, Eye, EyeOff, History, UserRound } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -24,7 +24,7 @@ import {
   DropdownMenuTrigger,
   DropdownMenuGroup,
 } from "./ui/dropdown-menu";
-import { loginWithEmail, signUpWithEmail, resetPassword, loginWithGoogle } from '../lib/firebase';
+import { loginWithEmail, signUpWithEmail, resetPassword, loginWithGoogle, completeGoogleSignIn } from '../lib/firebase';
 
 export const Navbar = () => {
   const { user, logout, canAccessAdmin, accountName } = useAuth();
@@ -40,8 +40,24 @@ export const Navbar = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const googleRedirectChecked = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (googleRedirectChecked.current) return;
+    googleRedirectChecked.current = true;
+    void completeGoogleSignIn()
+      .then((user) => {
+        if (!user) return;
+        toast.success(`Signed in as ${user.displayName || user.email || 'Google user'}`);
+        setIsAuthOpen(false);
+        setIsResetMode(false);
+      })
+      .catch((error: any) => {
+        toast.error(error?.message || 'Google authentication failed');
+      });
+  }, []);
 
   const handleNavClick = (e: React.MouseEvent<HTMLAnchorElement>, targetId: string) => {
     if (location.pathname === '/') {
@@ -58,9 +74,6 @@ export const Navbar = () => {
     setLoading(true);
     try {
       await loginWithGoogle();
-      toast.success('Successfully logged in with Google!');
-      setIsAuthOpen(false);
-      setIsResetMode(false);
     } catch (error: any) {
       toast.error(error.message || 'Google authentication failed');
     } finally {

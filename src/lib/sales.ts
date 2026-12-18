@@ -22,8 +22,10 @@ export const createManualSale = async (
   paymentAccountId: string | null,
   customerName: string,
   adjustment: { type: 'discount' | 'surcharge' | 'none'; amount: number; reason: string },
+  locationId: string,
 ) => {
   if (items.length === 0) throw new Error('Add at least one item to the sale.');
+  if (!locationId) throw new Error('Choose the location for this sale.');
   if (paymentMethod === 'bank_transfer' && !paymentAccountId) {
     throw new Error('Choose which bank account received this transfer.');
   }
@@ -36,10 +38,59 @@ export const createManualSale = async (
     paymentAccountId: string | null;
     customerName: string;
     adjustment: { type: 'discount' | 'surcharge' | 'none'; amount: number; reason: string };
+    locationId: string;
   }, { saleId: string }>(functions, 'recordSale');
 
-  const result = await recordSale({ items, paymentMethod, paymentAccountId, customerName: customerName.trim(), adjustment });
+  const result = await recordSale({ items, paymentMethod, paymentAccountId, customerName: customerName.trim(), adjustment, locationId });
   return result.data.saleId;
+};
+
+
+export type StockAllocationInput = { itemIndex: number; lines: Array<{ locationId: string; quantity: number }> };
+
+export const approveOrder = async (
+  orderId: string,
+  paymentConfirmed: boolean,
+  allocations?: StockAllocationInput[],
+) => {
+  const completeOrder = httpsCallable<{
+    orderId: string;
+    paymentConfirmed: boolean;
+    allocations?: StockAllocationInput[];
+  }, { saleId: string; allocations?: Array<Array<{ locationId: string; locationName?: string; quantity: number }>> }>(functions, 'completeOrder');
+  const result = await completeOrder({ orderId, paymentConfirmed, ...(allocations ? { allocations } : {}) });
+  return result.data;
+};
+
+export const transferStock = async (
+  productId: string,
+  variantId: string,
+  quantity: number,
+  fromLocationId: string,
+  toLocationId: string,
+  note: string,
+) => {
+  const transfer = httpsCallable<{
+    productId: string;
+    variantId: string;
+    quantity: number;
+    fromLocationId: string;
+    toLocationId: string;
+    note: string;
+  }, { transferId: string }>(functions, 'transferStock');
+  const result = await transfer({ productId, variantId, quantity, fromLocationId, toLocationId, note });
+  return result.data.transferId;
+};
+
+export const migrateToLocations = async () => {
+  const migrate = httpsCallable<Record<string, never>, {
+    locationId: string;
+    migratedProducts: number;
+    backfilledSales: number;
+    backfilledOrders: number;
+  }>(functions, 'migrateToLocations');
+  const result = await migrate({});
+  return result.data;
 };
 
 export const returnSaleItems = async (

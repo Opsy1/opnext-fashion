@@ -1,14 +1,43 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function staffDocExists() {
+      return request.auth != null && exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+
+    function staffRole() {
+      return staffDocExists() ? get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role : null;
+    }
+
+    function staffCanSell() {
+      return staffDocExists() && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.canSell == true;
+    }
+
+    function staffCanApproveOrders() {
+      return staffDocExists() && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.canApproveOrders == true;
+    }
+
+    function staffCanSplitOrders() {
+      return staffDocExists() && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.canSplitOrders == true;
+    }
+
     // Keep authorization aligned with AuthContext's configured admin account.
     function isAdmin() {
       return request.auth != null &&
-        (request.auth.token.email == 'opefayemi1@gmail.com' || request.auth.token.manager == true);
+        (request.auth.token.email == 'opefayemi1@gmail.com' || request.auth.token.manager == true || staffRole() == 'manager');
     }
 
     function isStaff() {
-      return isAdmin() || (request.auth != null && request.auth.token.attendant == true);
+      return isAdmin() || (request.auth != null && (
+        request.auth.token.attendant == true ||
+        request.auth.token.canSell == true ||
+        request.auth.token.canApproveOrders == true ||
+        request.auth.token.canSplitOrders == true ||
+        staffRole() == 'attendant' ||
+        staffCanSell() ||
+        staffCanApproveOrders() ||
+        staffCanSplitOrders()
+      ));
     }
 
     // Allow authenticated users to read products
@@ -28,6 +57,21 @@ service cloud.firestore {
     match /categories/{categoryId} {
       allow read: if true;
       allow create, update, delete: if isAdmin();
+    }
+
+    match /locations/{locationId} {
+      allow read: if isStaff();
+      allow create, update, delete: if isAdmin();
+
+      match /inventory/{productId} {
+        allow read: if isStaff();
+        allow create, update, delete: if isAdmin();
+      }
+    }
+
+    match /stockTransfers/{transferId} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // Orders collection rules
@@ -85,7 +129,7 @@ service cloud.firestore {
     match /purchases/{purchaseId} {
       allow read, create: if isAdmin();
       allow update: if isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-        'vendorId', 'vendorName', 'supplier', 'reference', 'notes', 'items', 'totalCost',
+        'locationId', 'vendorId', 'vendorName', 'supplier', 'reference', 'notes', 'items', 'totalCost',
         'updatedAt', 'updatedBy', 'updatedByName', 'status', 'reversedAt', 'reversedBy', 'reversedByName'
       ]);
       allow delete: if false;
@@ -104,7 +148,7 @@ service cloud.firestore {
     }
 
     match /staff/{staffId} {
-      allow read: if isAdmin();
+      allow read: if isAdmin() || (isAuthenticated() && request.auth.uid == staffId);
       allow write: if false;
     }
 
